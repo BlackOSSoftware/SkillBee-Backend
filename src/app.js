@@ -1,4 +1,5 @@
 import express from 'express';
+import path from 'node:path';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -26,6 +27,7 @@ import {
 import { mountQaRoutes } from './modules/qa/routes/index.js';
 import { mountSeoRoutes } from './modules/seo/routes/index.js';
 import { mountSiteSettingsRoutes } from './modules/siteSettings/routes/index.js';
+import { mountAnnouncementRoutes } from './modules/announcements/routes/index.js';
 import { mountNotificationRoutes } from './modules/notifications/routes/index.js';
 import { mountEmailRoutes } from './modules/email/routes/index.js';
 import { mountInstructorApplicationRoutes } from './modules/instructorApplications/routes/index.js';
@@ -35,6 +37,7 @@ import { mountFaqRoutes } from './modules/faqs/routes/index.js';
 import { mountBlogRoutes } from './modules/blogs/routes/index.js';
 import { mountContactRoutes } from './modules/contact/routes/index.js';
 import { mountLiveApplicationRoutes } from './modules/liveApplications/routes/index.js';
+import { mountChatRoutes } from './modules/chat/routes/index.js';
 
 export function createApp() {
   const app = express();
@@ -190,6 +193,7 @@ export function createApp() {
   mountQaRoutes(app, env.API_PREFIX);
   mountSeoRoutes(app, env.API_PREFIX);
   mountSiteSettingsRoutes(app, env.API_PREFIX);
+  mountAnnouncementRoutes(app, env.API_PREFIX);
   mountNotificationRoutes(app, env.API_PREFIX);
   mountEmailRoutes(app, env.API_PREFIX);
   mountInstructorApplicationRoutes(app, env.API_PREFIX);
@@ -198,7 +202,11 @@ export function createApp() {
   mountFaqRoutes(app, env.API_PREFIX);
   mountContactRoutes(app, env.API_PREFIX);
   mountLiveApplicationRoutes(app, env.API_PREFIX);
+  mountChatRoutes(app, env.API_PREFIX);
   mountBlogRoutes(app, env.API_PREFIX);
+  // Public brand assets (email logo etc.) — unauthenticated, read-only.
+  app.use('/brand', express.static(path.resolve(process.cwd(), 'public', 'brand'), { maxAge: '7d' }));
+
   app.use(`${env.API_PREFIX}/admin`, adminRoutes);
 
   app.use(notFoundHandler);

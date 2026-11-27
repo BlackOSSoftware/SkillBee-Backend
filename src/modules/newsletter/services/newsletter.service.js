@@ -9,6 +9,9 @@ import {
   CAMPAIGN_STATUS,
   NewsletterCampaign,
 } from '../../../models/NewsletterCampaign.js';
+import { User } from '../../../models/User.js';
+import { Course } from '../../../models/Course.js';
+import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
 import { enqueueEmail } from '../../email/services/emailQueue.service.js';
 import { AppError } from '../../../utils/AppError.js';
 import { buildPagination, getSkip } from '../../../utils/pagination.js';
@@ -30,8 +33,10 @@ function publicMessage() {
   };
 }
 
-export async function subscribe(email, source = 'website') {
+export async function subscribe(email, source = 'website', details = {}) {
   const normalized = String(email).toLowerCase().trim();
+  const title = details.title ? String(details.title).trim().slice(0, 120) : null;
+  const message = details.message ? String(details.message).trim().slice(0, 1000) : null;
   let sub = await NewsletterSubscriber.findOne({ email: normalized, deletedAt: null }).select(
     '+verificationTokenHash +unsubscribeTokenHash'
   );
@@ -48,6 +53,8 @@ export async function subscribe(email, source = 'website') {
       verificationExpiresAt: expires,
       unsubscribeTokenHash: hashToken(rawUnsub),
       source: String(source || 'website').slice(0, 80),
+      title,
+      message,
     });
   } else if (sub.status === NEWSLETTER_STATUS.SUBSCRIBED) {
     return publicMessage();
@@ -57,6 +64,8 @@ export async function subscribe(email, source = 'website') {
     sub.verificationExpiresAt = expires;
     sub.unsubscribeTokenHash = hashToken(rawUnsub);
     sub.unsubscribedAt = null;
+    if (title) sub.title = title;
+    if (message) sub.message = message;
     await sub.save();
   }
 
@@ -295,4 +304,142 @@ export async function getCampaign(id) {
   const doc = await NewsletterCampaign.findById(id);
   if (!doc) throw new AppError('Campaign not found', 404, 'CAMPAIGN_NOT_FOUND');
   return doc.toSafeObject();
+}
+
+// ---------------- Targeted broadcast ----------------
+
+const BROADCAST_MAX_RECIPIENTS = 2000;
+const BROADCAST_CHUNK = 50;
+
+function toRecipient(u) {
+  const name = [u.firstName, u.lastName].filter(Boolean).join(' ').trim();
+  return { email: String(u.email).toLowerCase(), name: name || 'there' };
+}
+
+async function resolveBroadcastRecipients({ audience, userIds, courseId }) {
+  if (audience === 'users') {
+    if (!Array.isArray(userIds) || !userIds.length) {
+      throw new AppError('Select at least one recipient', 400, 'RECIPIENTS_REQUIRED');
+    }
+    const users = await User.find({
+      _id: { $in: userIds },
+      deletedAt: null,
+      status: { $ne: 'suspended' },
+    })
+      .select('firstName lastName email')
+      .lean();
+    return users.map(toRecipient);
+  }
+
+  if (audience === 'course') {
+    if (!courseId) throw new AppError('courseId is required', 400, 'COURSE_REQUIRED');
+    const course = await Course.findOne({ _id: courseId, deletedAt: null }).select('_id title').lean();
+    if (!course) throw new AppError('Course not found', 404, 'COURSE_NOT_FOUND');
+    const enrollments = await CourseEnrollment.find({
+      courseId: course._id,
+      deletedAt: null,
+      status: { $in: ['active', 'completed', 'pending'] },
+    })
+      .select('studentId')
+      .lean();
+    const studentIds = [...new Set(enrollments.map((e) => String(e.studentId)))];
+    if (!studentIds.length) return [];
+    const users = await User.find({
+      _id: { $in: studentIds },
+      deletedAt: null,
+      status: { $ne: 'suspended' },
+    })
+      .select('firstName lastName email')
+      .lean();
+    return users.map(toRecipient);
+  }
+
+  // audience === 'all'
+  const users = await User.find({ deletedAt: null, status: { $ne: 'suspended' } })
+    .select('firstName lastName email')
+    .lean();
+  return users.map(toRecipient);
+}
+
+function htmlToText(html) {
+  return sanitizeHtml(String(html || ''), { allowedTags: [], allowedAttributes: {} })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Send a one-off branded email to a targeted audience:
+ * selected users, all enrollees of a course, or every active user.
+ * `htmlBody` (sanitized) renders rich HTML; `message` is the plain-text body.
+ */
+export async function sendBroadcast({ title, message, htmlBody, audience, userIds, courseId }) {
+  const textMessage = String(message || '').trim() || (htmlBody ? htmlToText(htmlBody) : '');
+  const hasHtml = Boolean(String(htmlBody || '').trim());
+  if (!textMessage && !hasHtml) {
+    throw new AppError('Message or HTML body is required', 400, 'MESSAGE_REQUIRED');
+  }
+
+  const sanitizedHtml = hasHtml
+    ? sanitizeHtml(String(htmlBody), {
+        allowedTags: [
+          'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'a', 'ul', 'ol', 'li',
+          'h1', 'h2', 'h3', 'h4', 'blockquote', 'code', 'pre', 'hr', 'span', 'div',
+          'table', 'thead', 'tbody', 'tr', 'th', 'td', 'img',
+        ],
+        allowedAttributes: {
+          a: ['href', 'target', 'rel'],
+          img: ['src', 'alt', 'width', 'height'],
+          '*': ['style'],
+        },
+        allowedSchemes: ['http', 'https', 'mailto'],
+      })
+    : null;
+
+  const recipients = await resolveBroadcastRecipients({ audience, userIds, courseId });
+
+  const seen = new Set();
+  const unique = recipients.filter((r) => r.email && !seen.has(r.email) && seen.add(r.email));
+
+  if (!unique.length) {
+    throw new AppError('No eligible recipients found', 404, 'NO_RECIPIENTS');
+  }
+  if (unique.length > BROADCAST_MAX_RECIPIENTS) {
+    throw new AppError(
+      `Too many recipients (${unique.length}). Maximum is ${BROADCAST_MAX_RECIPIENTS}.`,
+      400,
+      'TOO_MANY_RECIPIENTS'
+    );
+  }
+
+  const batchId = crypto.randomUUID();
+  let queued = 0;
+  let failed = 0;
+
+  for (let i = 0; i < unique.length; i += BROADCAST_CHUNK) {
+    const chunk = unique.slice(i, i + BROADCAST_CHUNK);
+    // eslint-disable-next-line no-await-in-loop
+    const results = await Promise.allSettled(
+      chunk.map((r) =>
+        enqueueEmail({
+          to: r.email,
+          templateSlug: hasHtml ? 'admin_broadcast' : 'custom_admin',
+          eventType: 'newsletter.broadcast',
+          eventKey: `newsletter.broadcast:${batchId}:${r.email}`,
+          variables: {
+            studentName: r.name,
+            email: r.email,
+            title,
+            message: textMessage,
+            ...(sanitizedHtml ? { messageHtml: sanitizedHtml } : {}),
+          },
+        })
+      )
+    );
+    for (const res of results) {
+      if (res.status === 'fulfilled' && res.value?.queued) queued += 1;
+      else failed += 1;
+    }
+  }
+
+  return { batchId, total: unique.length, queued, failed };
 }

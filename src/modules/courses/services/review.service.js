@@ -143,6 +143,52 @@ export async function updateStudentReview(req, reviewId, input) {
   return review.toSafeObject({ includeStudentPrivate: true });
 }
 
+/** Student's own reviews (all moderation statuses), newest first. */
+export async function listMyReviews(userId) {
+  const rows = await CourseReview.find({ studentId: userId, deletedAt: null })
+    .sort({ createdAt: -1 })
+    .populate('courseId', 'title slug thumbnail instructorIds')
+    .populate('courseId.instructorIds', 'firstName lastName')
+    .lean();
+
+  return rows.map((r) => {
+    const course = r.courseId || {};
+    const thumb = course.thumbnail || null;
+    const instructors = (course.instructorIds || [])
+      .map((i) => ({
+        id: i._id?.toString?.() || i._id,
+        firstName: i.firstName,
+        lastName: i.lastName,
+        name: [i.firstName, i.lastName].filter(Boolean).join(' ') || null,
+      }))
+      .filter((i) => i.name);
+    return {
+      id: r._id.toString(),
+      userId: r.studentId?.toString?.() || String(r.studentId),
+      courseId: r.courseId?._id?.toString?.() || r.courseId?.toString?.() || null,
+      enrollmentId: r.enrollmentId?.toString?.() || null,
+      rating: r.rating,
+      title: r.title,
+      comment: r.comment,
+      status: r.status,
+      rejectionReason: r.rejectionReason || null,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      course: r.courseId
+        ? {
+            id: course._id?.toString?.() || course._id,
+            title: course.title,
+            slug: course.slug,
+            thumbnail: thumb
+              ? { secureUrl: thumb.secureUrl || thumb.url || null, url: thumb.url || null }
+              : null,
+            instructors,
+          }
+        : null,
+    };
+  });
+}
+
 /** Admin list with filters */
 export async function listAdminReviews(query = {}) {
   const page = Number(query.page) || 1;
@@ -344,6 +390,52 @@ export async function listCourseReviews(req, courseId) {
         }
       : null,
   }));
+}
+
+/** Public homepage testimonials: approved reviews across all courses, newest first. */
+export async function listPublicTestimonials(query = {}) {
+  const page = Number(query.page) || 1;
+  const limit = Math.min(Number(query.limit) || 12, 50);
+  const cacheKey = `course:testimonials:public:${page}:${limit}`;
+
+  return getOrSetCache(cacheKey, CACHE_TTL.COURSE_DETAIL || 300, async () => {
+    const filter = { deletedAt: null, status: REVIEW_STATUS.APPROVED };
+    const [rows, total] = await Promise.all([
+      CourseReview.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate('studentId', 'firstName lastName profileImage')
+        .populate('courseId', 'title slug')
+        .lean(),
+      CourseReview.countDocuments(filter),
+    ]);
+
+    return {
+      testimonials: rows.map((r) => ({
+        id: r._id.toString(),
+        rating: r.rating,
+        title: r.title,
+        comment: r.comment,
+        createdAt: r.createdAt,
+        student: r.studentId
+          ? {
+              firstName: r.studentId.firstName,
+              lastName: r.studentId.lastName,
+              profileImage: r.studentId.profileImage || null,
+            }
+          : null,
+        course: r.courseId
+          ? {
+              id: r.courseId._id?.toString?.() || r.courseId._id,
+              title: r.courseId.title,
+              slug: r.courseId.slug,
+            }
+          : null,
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    };
+  });
 }
 
 export async function listPublicCourseReviews(courseId, query = {}) {

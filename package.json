@@ -7,8 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test --test-concurrency=1 ./tests/auth.test.js ./tests/courses.test.js ./tests/curriculum.test.js ./tests/media.test.js ./tests/quizzes.test.js ./tests/assignments.test.js ./tests/cache.test.js ./tests/enrollment.test.js ./tests/certificates.test.js ./tests/commerce.test.js ./tests/dual-payments.test.js ./tests/coupons.test.js ./tests/discount.unit.test.js ./tests/reviews.test.js ./tests/reviews.unit.test.js ./tests/qa.test.js ./tests/seo.unit.test.js ./tests/seo.test.js ./tests/seo.ssr.test.js ./tests/site-settings.test.js ./tests/notifications.test.js ./tests/email.test.js ./tests/instructor-applications.test.js ./tests/newsletter.test.js ./tests/referrals.test.js ./tests/faqs.test.js ./tests/blogs.test.js ./tests/blogs.ssr.test.js",
-    "test:modules": "node --test --test-concurrency=1 ./tests/instructor-applications.test.js ./tests/newsletter.test.js ./tests/referrals.test.js ./tests/faqs.test.js ./tests/blogs.test.js ./tests/blogs.ssr.test.js",
+    "test": "node --test --test-concurrency=1 ./tests/auth.test.js ./tests/courses.test.js ./tests/curriculum.test.js ./tests/media.test.js ./tests/quizzes.test.js ./tests/assignments.test.js ./tests/cache.test.js ./tests/enrollment.test.js ./tests/certificates.test.js ./tests/commerce.test.js ./tests/dual-payments.test.js ./tests/coupons.test.js ./tests/discount.unit.test.js ./tests/reviews.test.js ./tests/reviews.unit.test.js ./tests/qa.test.js ./tests/seo.unit.test.js ./tests/seo.test.js ./tests/seo.ssr.test.js ./tests/site-settings.test.js ./tests/notifications.test.js ./tests/email.test.js ./tests/instructor-applications.test.js ./tests/newsletter.test.js ./tests/referrals.test.js ./tests/faqs.test.js ./tests/blogs.test.js ./tests/blogs.ssr.test.js ./tests/announcements.test.js",
+    "test:modules": "node --test --test-concurrency=1 ./tests/instructor-applications.test.js ./tests/newsletter.test.js ./tests/referrals.test.js ./tests/faqs.test.js ./tests/blogs.test.js ./tests/blogs.ssr.test.js ./tests/announcements.test.js",
     "test:qa": "node --test --test-concurrency=1 ./tests/qa.test.js",
     "test:seo": "node --test --test-concurrency=1 ./tests/seo.unit.test.js ./tests/seo.test.js ./tests/seo.ssr.test.js",
     "test:phase13": "node --test --test-concurrency=1 ./tests/qa.test.js ./tests/seo.unit.test.js ./tests/seo.test.js ./tests/seo.ssr.test.js",
@@ -33,6 +33,7 @@
     "seed:newsletter": "node src/scripts/seedNewsletter.js",
     "seed:faqs": "node src/scripts/seedFaqs.js",
     "seed:blogs": "node src/scripts/seedBlogs.js",
+    "seed:announcements": "node src/scripts/seedAnnouncements.js",
     "seed:seo": "node src/scripts/seedSeo.js",
     "seed:comms": "node src/scripts/seedComms.js",
     "validate:openapi": "node src/scripts/validateOpenApi.js",
@@ -71,6 +72,7 @@
     "qrcode": "^1.5.4",
     "razorpay": "^2.9.8",
     "sanitize-html": "^2.18.1",
+    "socket.io": "^4.8.4",
     "swagger-ui-express": "^5.0.1",
     "zod": "^3.24.1"
   },

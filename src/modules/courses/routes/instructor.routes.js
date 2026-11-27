@@ -5,6 +5,8 @@ import { requirePermissions } from '../../../middleware/authorize.js';
 import { validateRequest } from '../../../middleware/validate.js';
 import { PERMISSIONS, USER_STATUS } from '../../../config/security.js';
 import * as instructorController from '../controllers/instructor.controller.js';
+import * as chatController from '../../chat/controllers/chat.controller.js';
+import { chatPermissionBody } from '../../chat/validators/chat.validator.js';
 import { objectId } from '../validators/common.js';
 
 const router = Router();
@@ -32,6 +34,14 @@ router.patch(
     body: z.object({ status: z.enum(Object.values(USER_STATUS)) }).strict(),
   }),
   instructorController.updateInstructorStatus
+);
+router.patch(
+  '/:id/chat-permission',
+  validateRequest({
+    params: z.object({ id: objectId }),
+    body: chatPermissionBody,
+  }),
+  chatController.setInstructorChatPermission
 );
 
 export default router;

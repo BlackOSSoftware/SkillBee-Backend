@@ -51,3 +51,8 @@ export const publicReviewListQuery = z.object({
   rating: z.coerce.number().int().min(1).max(5).optional(),
   sort: z.enum(['newest', 'oldest', 'highest', 'lowest']).optional(),
 });
+
+export const publicTestimonialQuery = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().positive().max(50).optional(),
+});

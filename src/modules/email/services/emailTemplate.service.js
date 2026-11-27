@@ -14,6 +14,7 @@ export const ALLOWED_TEMPLATE_VARS = Object.freeze([
   'certificateNumber',
   'resetLink',
   'message',
+  'messageHtml',
   'title',
   'score',
   'assignmentTitle',
@@ -24,6 +25,9 @@ export const ALLOWED_TEMPLATE_VARS = Object.freeze([
   'newStatus',
   'applicationNumber',
 ]);
+
+/** Variables inserted raw (already sanitized by the caller) — never escaped. */
+const RAW_TEMPLATE_VARS = new Set(['messageHtml']);
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -39,7 +43,7 @@ export function renderTemplate(template, variables = {}) {
   const safe = {};
   for (const [k, v] of Object.entries(variables || {})) {
     if (!allowed.has(k) && !ALLOWED_TEMPLATE_VARS.includes(k)) continue;
-    safe[k] = escapeHtml(v);
+    safe[k] = RAW_TEMPLATE_VARS.has(k) ? String(v ?? '') : escapeHtml(v);
   }
 
   const replace = (body) =>

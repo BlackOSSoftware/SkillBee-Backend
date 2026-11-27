@@ -56,6 +56,16 @@ async function bootstrap() {
     console.log(`Swagger docs: http://localhost:${env.PORT}${env.API_PREFIX}/docs`);
   });
 
+  // Real-time chat (Socket.IO). Auth is per-socket via JWT; REST remains the
+  // source of truth for history/pagination.
+  try {
+    const { initSocketIO } = await import('./socket/socketServer.js');
+    initSocketIO(server);
+    console.log('[socket] chat realtime enabled');
+  } catch (err) {
+    console.warn('[socket] init skipped:', err.message);
+  }
+
   const shutdown = async (signal) => {
     console.log(`${signal} received, shutting down...`);
     server.close(async () => {

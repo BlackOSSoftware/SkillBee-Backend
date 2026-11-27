@@ -13,6 +13,7 @@ const contactSchema = new mongoose.Schema(
     country: { type: String, trim: true, maxlength: 120, default: '' },
     postalCode: { type: String, trim: true, maxlength: 20, default: '' },
     gstin: { type: String, trim: true, uppercase: true, maxlength: 15, default: '' },
+    isoCertification: { type: String, trim: true, maxlength: 200, default: '' },
     businessHours: { type: String, trim: true, maxlength: 500, default: '' },
   },
   { _id: false }
@@ -67,6 +68,7 @@ siteSettingsSchema.methods.toPublicObject = function toPublicObject() {
       state: c.state || '',
       country: c.country || '',
       postalCode: c.postalCode || '',
+      isoCertification: c.isoCertification || '',
       gstin: c.gstin || '',
       businessHours: c.businessHours || '',
     },

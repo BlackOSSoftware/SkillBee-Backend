@@ -34,3 +34,9 @@ export const emailLogQuery = z.object({
 
 export const idParam = z.object({ id: z.string().trim().min(1).max(100) });
 export const objectIdParam = z.object({ id: objectId });
+
+export const sendTestEmailBody = z
+  .object({
+    to: z.string().trim().email().optional(),
+  })
+  .strict();

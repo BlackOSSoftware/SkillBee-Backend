@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import {
+  APPLICATION_TYPES,
   LIVE_APPLICATION_STATUSES,
   LIVE_COURSE_INTERESTS,
   LIVE_COURSE_REFERRAL_SOURCES,
@@ -12,6 +13,13 @@ const liveCourseApplicationSchema = new mongoose.Schema(
       required: true,
       unique: true,
       trim: true,
+      index: true,
+    },
+    /** LIVE_SESSION or PRERECORDED — existing records default to LIVE_SESSION. */
+    applicationType: {
+      type: String,
+      enum: APPLICATION_TYPES,
+      default: 'LIVE_SESSION',
       index: true,
     },
     student: {
@@ -29,7 +37,7 @@ const liveCourseApplicationSchema = new mongoose.Schema(
       maxlength: 254,
     },
     whatsappNumber: { type: String, required: true, trim: true, maxlength: 20 },
-    currentCompany: { type: String, required: true, trim: true, maxlength: 200 },
+    currentCompany: { type: String, trim: true, maxlength: 200, default: '' },
     currentCity: { type: String, required: true, trim: true, maxlength: 120 },
     courseInterested: {
       type: String,
@@ -87,6 +95,7 @@ liveCourseApplicationSchema.methods.toSafeObject = function toSafeObject() {
   return {
     id: this._id.toString(),
     applicationReference: this.applicationReference,
+    applicationType: this.applicationType || 'LIVE_SESSION',
     student: this.student?.toString?.() || this.student || null,
     name: this.name,
     email: this.email,

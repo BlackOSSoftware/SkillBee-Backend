@@ -44,6 +44,7 @@ export async function invalidateReviewCaches(courseId) {
   // Broad invalidation of paginated public lists
   const { clearCacheByPrefix } = await import('../../../services/cache/cache.service.js');
   await clearCacheByPrefix(`course:reviews:public:${id}:`);
+  await clearCacheByPrefix('course:testimonials:public:');
 }
 
 /**

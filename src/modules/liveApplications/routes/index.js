@@ -40,6 +40,11 @@ export function mountLiveApplicationRoutes(app, apiPrefix) {
     ctrl.listAdmin
   );
   adminApplications.get(
+    '/export',
+    validateRequest({ query: adminListQuery }),
+    ctrl.exportCsv
+  );
+  adminApplications.get(
     '/:id',
     validateRequest({ params: idParam }),
     ctrl.getAdmin

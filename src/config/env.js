@@ -169,6 +169,15 @@ const envSchema = z.object({
   SMTP_PASSWORD: z.string().optional().default(''),
   SMTP_FROM_NAME: z.string().optional().default('SkillBee'),
   SMTP_FROM_EMAIL: z.string().optional().default(''),
+
+  // Microsoft 365 / Exchange Online via Microsoft Graph (preferred transport).
+  // App registration with application permission Mail.Send + admin consent.
+  MICROSOFT_TENANT_ID: z.string().optional().default(''),
+  MICROSOFT_CLIENT_ID: z.string().optional().default(''),
+  MICROSOFT_CLIENT_SECRET: z.string().optional().default(''),
+  MICROSOFT_SENDER_EMAIL: z.string().optional().default(''),
+  /** Display name shown in the From header (falls back to SMTP_FROM_NAME). */
+  EMAIL_FROM_NAME: z.string().optional().default(''),
   /** Process email jobs inline when Redis/BullMQ unavailable (tests/dev) */
   EMAIL_INLINE_WORKER: z
     .string()
@@ -202,6 +211,9 @@ if (!data.PUBLIC_SITE_URL) {
 }
 if (!data.EMAIL_FRONTEND_URL) {
   data.EMAIL_FRONTEND_URL = data.FRONTEND_BASE_URL || data.PUBLIC_SITE_URL;
+}
+if (!data.EMAIL_FROM_NAME) {
+  data.EMAIL_FROM_NAME = data.SMTP_FROM_NAME || 'SkillBee';
 }
 if (data.COOKIE_SAME_SITE === 'none' && !(data.COOKIE_SECURE || data.NODE_ENV === 'production')) {
   console.warn(

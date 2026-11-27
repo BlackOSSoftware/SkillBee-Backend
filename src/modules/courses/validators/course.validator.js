@@ -57,6 +57,7 @@ const coursePayloadSchema = z
     durationValue: z.number().nonnegative().optional(),
     durationUnit: z.enum(DURATION_UNITS).optional(),
     isFeatured: z.boolean().optional(),
+    chatEnabled: z.boolean().optional(),
     sortOrder: z.number().int().optional(),
     learningObjectives: z.array(learningObjective).max(50).optional(),
     requirements: z.array(z.string().max(300)).max(50).optional(),

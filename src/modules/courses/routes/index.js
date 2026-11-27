@@ -35,6 +35,7 @@ export function mountCourseRoutes(app, apiPrefix) {
 
   const studentReviews = Router();
   studentReviews.use(authenticate);
+  studentReviews.get('/', reviewController.listMyReviews);
   studentReviews.patch(
     '/:id',
     validateRequest({

@@ -244,6 +244,12 @@ export async function updateCourse(req, id, input) {
   if (input.durationValue !== undefined) course.durationValue = input.durationValue;
   if (input.durationUnit !== undefined) course.durationUnit = input.durationUnit;
   if (input.isFeatured !== undefined) course.isFeatured = input.isFeatured;
+  if (input.chatEnabled !== undefined) {
+    if (!isPlatformAdmin(req.role)) {
+      throw new AppError('Only admins can manage course chat', 403, 'FORBIDDEN');
+    }
+    course.chatEnabled = input.chatEnabled;
+  }
   if (input.sortOrder !== undefined) course.sortOrder = input.sortOrder;
   if (input.learningObjectives !== undefined) course.learningObjectives = input.learningObjectives;
   if (input.requirements !== undefined) course.requirements = input.requirements;

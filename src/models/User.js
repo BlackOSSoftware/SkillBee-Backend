@@ -86,6 +86,15 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: {},
     },
+    /**
+     * Instructor permission: when false, students cannot message this
+     * instructor — course chats fall back to SkillBee Support.
+     * Admin/super_admin managed; enforced server-side on every chat op.
+     */
+    chatEnabled: {
+      type: Boolean,
+      default: true,
+    },
     refreshTokens: {
       type: [refreshTokenSchema],
       default: [],
@@ -150,6 +159,7 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     phoneVerified: this.phoneVerified,
     lastLogin: this.lastLogin,
     profile: this.profile || {},
+    chatEnabled: this.chatEnabled !== false,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
     deletedAt: this.deletedAt,

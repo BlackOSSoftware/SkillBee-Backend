@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  APPLICATION_TYPES,
   LIVE_APPLICATION_STATUSES,
   LIVE_COURSE_INTERESTS,
   LIVE_COURSE_REFERRAL_SOURCES,
@@ -14,10 +15,11 @@ export const submitApplicationBody = z
     name: z.string().trim().min(2).max(120),
     email: z.string().trim().email().max(254),
     whatsappNumber: z.string().trim().regex(phoneRegex, 'Invalid WhatsApp number'),
-    currentCompany: z.string().trim().min(1).max(200),
+    currentCompany: z.string().trim().max(200).optional().default(''),
     currentCity: z.string().trim().min(1).max(120),
     courseInterested: z.enum(LIVE_COURSE_INTERESTS),
     liveCourse: objectId,
+    applicationType: z.enum(APPLICATION_TYPES).optional().default('LIVE_SESSION'),
     referralSource: z.enum(LIVE_COURSE_REFERRAL_SOURCES),
     comment: z.string().trim().max(2000).optional().default(''),
   })
@@ -27,9 +29,12 @@ export const adminListQuery = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
   status: z.enum(LIVE_APPLICATION_STATUSES).optional(),
+  applicationType: z.enum(APPLICATION_TYPES).optional(),
   liveCourse: objectId.optional(),
   courseInterested: z.enum(LIVE_COURSE_INTERESTS).optional(),
   search: z.string().trim().max(120).optional(),
+  startDate: z.string().trim().max(40).optional(),
+  endDate: z.string().trim().max(40).optional(),
 });
 
 export const statusBody = z

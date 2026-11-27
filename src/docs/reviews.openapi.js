@@ -53,6 +53,16 @@ export const reviewsOpenApiPaths = {
       },
     },
   },
+  '/student/reviews': {
+    get: {
+      tags: ['Student Reviews'],
+      summary: "List the authenticated student's own reviews",
+      description:
+        'Returns all of the student\'s reviews (pending, approved, rejected) with course info, newest first.',
+      security: bearer,
+      responses: { 200: { description: 'Reviews' } },
+    },
+  },
   '/student/reviews/{id}': {
     patch: {
       tags: ['Student Reviews'],

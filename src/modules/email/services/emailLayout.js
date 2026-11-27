@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { env } from '../../../config/env.js';
 
 /**
@@ -7,23 +9,23 @@ import { env } from '../../../config/env.js';
  * - Table-based layout, inline CSS for everything critical.
  * - One embedded <style> block only for mobile media queries (progressive enhancement).
  * - System font stacks, no external assets, no JavaScript.
- * - Brand palette mirrors the admin theme (--primary #1592ca, --accent #5b7cf0).
+ * - Brand palette mirrors the approved theme (--primary #0b6391, --accent #3a4cb5).
  *
  * All content strings may contain {{variable}} placeholders — they are
  * substituted (and HTML-escaped) later by renderTemplate().
  */
 
 const BRAND = Object.freeze({
-  primary: '#1592ca',
-  primaryDark: '#0f7ea8',
-  accent: '#5b7cf0',
-  ink: '#2d3142',
-  muted: '#6b7083',
-  subtle: '#9ba0b0',
-  border: '#e6e9f0',
-  bg: '#f4f6fa',
+  primary: '#0b6391',
+  primaryDark: '#08496e',
+  accent: '#3a4cb5',
+  ink: '#171a29',
+  muted: '#3d4260',
+  subtle: '#5f6480',
+  border: '#d2d6e4',
+  bg: '#f5f6fa',
   card: '#ffffff',
-  soft: '#eef6fb',
+  soft: '#eef4f9',
 });
 
 function siteUrl() {
@@ -49,8 +51,29 @@ function preheader(text) {
   return `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${esc(text)}&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>`;
 }
 
-/** Brand wordmark — text-based so it renders with images blocked. */
+/**
+ * SkillBee logo embedded as a base64 data URI — no hosting/URL/env needed,
+ * so it renders even when remote images are blocked-by-default off.
+ * (Classic Outlook desktop doesn't support WebP; everywhere else it does.)
+ */
+let LOGO_DATA_URI = '';
+try {
+  const buf = readFileSync(
+    path.resolve(process.cwd(), 'public', 'brand', 'skillbee-logo-dark.webp')
+  );
+  LOGO_DATA_URI = `data:image/webp;base64,${buf.toString('base64')}`;
+} catch {
+  LOGO_DATA_URI = '';
+}
+
+/** Brand logo — embedded image when available, text wordmark otherwise. */
 function logo() {
+  if (LOGO_DATA_URI) {
+    return (
+      `<img src="${LOGO_DATA_URI}" width="120" height="34" alt="SkillBee" ` +
+      `style="display:block;height:34px;width:auto;max-width:160px;border:0;outline:none;text-decoration:none;">`
+    );
+  }
   return (
     `<span style="font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:800;letter-spacing:-0.5px;color:${BRAND.ink};">` +
     `Skill<span style="color:${BRAND.primary};">Bee</span></span>`

@@ -8,6 +8,7 @@ import {
   emailLogQuery,
   idParam,
   objectIdParam,
+  sendTestEmailBody,
   templateStatusBody,
   updateTemplateBody,
 } from '../validators/email.validator.js';
@@ -43,4 +44,14 @@ export function mountEmailRoutes(app, apiPrefix) {
   logs.get('/', validateRequest({ query: emailLogQuery }), controller.listLogs);
   logs.get('/:id', validateRequest({ params: objectIdParam }), controller.getLog);
   app.use(`${apiPrefix}/admin/email-logs`, logs);
+
+  const ops = Router();
+  ops.use(authenticate, requireAdminAccess());
+  ops.get('/status', controller.getEmailStatus);
+  ops.post(
+    '/test',
+    validateRequest({ body: sendTestEmailBody }),
+    controller.sendTestEmail
+  );
+  app.use(`${apiPrefix}/admin/email`, ops);
 }

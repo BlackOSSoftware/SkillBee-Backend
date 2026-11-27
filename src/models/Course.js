@@ -113,6 +113,8 @@ const courseSchema = new mongoose.Schema(
       index: true,
     },
     isFeatured: { type: Boolean, default: false, index: true },
+    /** When false, enrolled students cannot send messages in this course's chats (history stays readable). */
+    chatEnabled: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
 
     learningObjectives: { type: [learningObjectiveSchema], default: [] },
@@ -221,6 +223,7 @@ courseSchema.methods.toAdminObject = function toAdminObject(extras = {}) {
     durationUnit: this.durationUnit,
     status: this.status,
     isFeatured: this.isFeatured,
+    chatEnabled: this.chatEnabled !== false,
     sortOrder: this.sortOrder,
     learningObjectives: this.learningObjectives,
     requirements: this.requirements,

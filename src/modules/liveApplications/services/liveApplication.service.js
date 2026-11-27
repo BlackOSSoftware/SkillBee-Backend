@@ -31,14 +31,22 @@ async function allocateApplicationReference(now = new Date()) {
   return `LCA-${year}-${String(counter.seq).padStart(6, '0')}`;
 }
 
-async function assertLiveCourse(courseId) {
+async function assertLiveCourse(courseId, applicationType = 'LIVE_SESSION') {
   const course = await Course.findOne({ _id: courseId, deletedAt: null });
   if (!course) throw new AppError('Course not found', 404, 'COURSE_NOT_FOUND');
   const effectiveType =
     course.effectiveCourseType?.() ||
     course.courseType ||
     (course.pricing?.type === 'free' ? 'FREE' : 'PRE_RECORDED');
-  if (effectiveType !== 'LIVE_SESSION') {
+  if (applicationType === 'PRERECORDED') {
+    if (!['PRE_RECORDED', 'FREE'].includes(effectiveType)) {
+      throw new AppError(
+        'Prerecorded applications are only accepted for prerecorded courses',
+        400,
+        'NOT_A_PRERECORDED_COURSE'
+      );
+    }
+  } else if (effectiveType !== 'LIVE_SESSION') {
     throw new AppError(
       'Applications are only accepted for live session courses',
       400,
@@ -57,7 +65,8 @@ async function assertLiveCourse(courseId) {
  * Duplicate (email + course) submissions are rejected.
  */
 export async function submitApplication(req, input) {
-  const course = await assertLiveCourse(input.liveCourse);
+  const applicationType = input.applicationType || 'LIVE_SESSION';
+  const course = await assertLiveCourse(input.liveCourse, applicationType);
   const email = String(input.email).trim().toLowerCase();
 
   const existing = await LiveCourseApplication.findOne({
@@ -81,11 +90,12 @@ export async function submitApplication(req, input) {
 
   const application = await LiveCourseApplication.create({
     applicationReference: await allocateApplicationReference(),
+    applicationType,
     student: studentId,
     name,
     email,
     whatsappNumber: input.whatsappNumber.trim(),
-    currentCompany: input.currentCompany.trim(),
+    currentCompany: (input.currentCompany || '').trim(),
     currentCity: input.currentCity.trim(),
     courseInterested: input.courseInterested,
     liveCourse: course._id,
@@ -115,15 +125,25 @@ export async function listMyApplications(req) {
   }));
 }
 
-export async function listAdminApplications(query) {
-  const page = Number(query.page) || 1;
-  const limit = Math.min(Number(query.limit) || 20, 100);
-  const skip = getSkip({ page, limit });
-
+/** Shared admin filter — used by list and CSV export so both stay in sync. */
+function buildAdminFilter(query = {}) {
   const filter = { deletedAt: null };
   if (query.status) filter.status = query.status;
+  if (query.applicationType) filter.applicationType = query.applicationType;
   if (query.liveCourse) filter.liveCourse = query.liveCourse;
   if (query.courseInterested) filter.courseInterested = query.courseInterested;
+  if (query.startDate || query.endDate) {
+    filter.createdAt = {};
+    const start = query.startDate ? new Date(query.startDate) : null;
+    const end = query.endDate ? new Date(query.endDate) : null;
+    if (start && !Number.isNaN(start.getTime())) filter.createdAt.$gte = start;
+    if (end && !Number.isNaN(end.getTime())) {
+      // Inclusive end-of-day for date-only inputs.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(query.endDate))) end.setUTCHours(23, 59, 59, 999);
+      filter.createdAt.$lte = end;
+    }
+    if (!filter.createdAt.$gte && !filter.createdAt.$lte) delete filter.createdAt;
+  }
   if (query.search) {
     const rx = new RegExp(escapeRegex(query.search), 'i');
     filter.$or = [
@@ -131,9 +151,19 @@ export async function listAdminApplications(query) {
       { email: rx },
       { applicationReference: rx },
       { currentCompany: rx },
+      { currentCity: rx },
       { whatsappNumber: rx },
     ];
   }
+  return filter;
+}
+
+export async function listAdminApplications(query) {
+  const page = Number(query.page) || 1;
+  const limit = Math.min(Number(query.limit) || 20, 100);
+  const skip = getSkip({ page, limit });
+
+  const filter = buildAdminFilter(query);
 
   const [rows, total] = await Promise.all([
     LiveCourseApplication.find(filter)
@@ -177,6 +207,68 @@ export async function listAdminApplications(query) {
   }));
 
   return { data, pagination: buildPagination({ page, limit, total }) };
+}
+
+function csvCell(value) {
+  const s = value === null || value === undefined ? '' : String(value);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+const CSV_HEADERS = [
+  'Reference',
+  'Application Type',
+  'Name',
+  'Email',
+  'WhatsApp Number',
+  'Current Company',
+  'Current City',
+  'Course Interested',
+  'Course',
+  'How Did You Hear About Us',
+  'Status',
+  'Submitted At',
+  'Comment',
+];
+
+/** CSV export honoring the same filters as the admin list (max 10k rows). */
+export async function exportAdminApplicationsCsv(query = {}) {
+  const filter = buildAdminFilter(query);
+  const rows = await LiveCourseApplication.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(10000)
+    .populate('liveCourse', 'title slug')
+    .lean();
+
+  const lines = [CSV_HEADERS.map(csvCell).join(',')];
+  const seen = new Set();
+  for (const r of rows) {
+    const key = r._id.toString();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const courseTitle =
+      r.liveCourse && typeof r.liveCourse === 'object' ? r.liveCourse.title : '';
+    lines.push(
+      [
+        r.applicationReference,
+        r.applicationType || 'LIVE_SESSION',
+        r.name,
+        r.email,
+        r.whatsappNumber,
+        r.currentCompany,
+        r.currentCity,
+        r.courseInterested,
+        courseTitle,
+        r.referralSource,
+        r.status,
+        r.createdAt ? new Date(r.createdAt).toISOString() : '',
+        r.comment,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+  }
+  // UTF-8 BOM so Excel detects encoding correctly.
+  return `﻿${lines.join('\r\n')}\r\n`;
 }
 
 export async function getAdminApplication(id) {

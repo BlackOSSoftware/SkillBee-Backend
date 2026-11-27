@@ -6,6 +6,11 @@ export const createStudentReview = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: { review } });
 });
 
+export const listMyReviews = asyncHandler(async (req, res) => {
+  const reviews = await reviewService.listMyReviews(req.user._id);
+  res.json({ success: true, data: { reviews } });
+});
+
 export const updateStudentReview = asyncHandler(async (req, res) => {
   const review = await reviewService.updateStudentReview(req, req.params.id, req.body);
   res.json({ success: true, data: { review } });
@@ -45,5 +50,10 @@ export const deleteReview = asyncHandler(async (req, res) => {
 
 export const listPublicReviews = asyncHandler(async (req, res) => {
   const data = await reviewService.listPublicCourseReviews(req.params.id, req.query);
+  res.json({ success: true, data });
+});
+
+export const listPublicTestimonials = asyncHandler(async (req, res) => {
+  const data = await reviewService.listPublicTestimonials(req.query);
   res.json({ success: true, data });
 });

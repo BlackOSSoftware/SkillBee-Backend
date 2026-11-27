@@ -8,7 +8,13 @@ import { NEWSLETTER_STATUS } from '../../../models/NewsletterSubscriber.js';
 import { objectId } from '../../courses/validators/common.js';
 import * as service from '../services/newsletter.service.js';
 
-const emailBody = z.object({ email: z.string().trim().email() }).strict();
+const emailBody = z
+  .object({
+    email: z.string().trim().email(),
+    title: z.string().trim().max(120).optional(),
+    message: z.string().trim().max(1000).optional(),
+  })
+  .strict();
 const verifyQuery = z.object({
   email: z.string().trim().email(),
   token: z.string().trim().min(16).max(200),
@@ -32,6 +38,16 @@ const campaignBody = z
     textBody: z.string().min(1).max(50000),
   })
   .strict();
+const sendBody = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    message: z.string().trim().max(20000).optional(),
+    htmlBody: z.string().max(100000).optional(),
+    audience: z.enum(['users', 'course', 'all']),
+    userIds: z.array(objectId).max(500).optional(),
+    courseId: objectId.optional(),
+  })
+  .strict();
 
 export function mountNewsletterRoutes(app, apiPrefix) {
   const pub = Router();
@@ -41,7 +57,10 @@ export function mountNewsletterRoutes(app, apiPrefix) {
     validateRequest({ body: emailBody }),
     async (req, res, next) => {
       try {
-        const data = await service.subscribe(req.body.email);
+        const data = await service.subscribe(req.body.email, 'website', {
+          title: req.body.title,
+          message: req.body.message,
+        });
         res.status(201).json({ success: true, data });
       } catch (err) {
         next(err);
@@ -120,6 +139,14 @@ export function mountNewsletterRoutes(app, apiPrefix) {
       }
     }
   );
+  admin.post('/send', validateRequest({ body: sendBody }), async (req, res, next) => {
+    try {
+      const data = await service.sendBroadcast(req.body);
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  });
   admin.post('/campaigns', validateRequest({ body: campaignBody }), async (req, res, next) => {
     try {
       const data = await service.createAndSendCampaign(req, req.body);

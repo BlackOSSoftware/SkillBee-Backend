@@ -1,5 +1,9 @@
 import * as emailLogService from '../services/emailLog.service.js';
 import * as emailTemplateService from '../services/emailTemplate.service.js';
+import { enqueueEmail } from '../services/emailQueue.service.js';
+import { getGraphMailStatus, isGraphMailConfigured } from '../services/graphMail.service.js';
+import { getSmtpStatus } from '../../../config/smtp.js';
+import { env } from '../../../config/env.js';
 
 export async function listTemplates(req, res, next) {
   try {
@@ -62,6 +66,51 @@ export async function getLog(req, res, next) {
   try {
     const data = await emailLogService.getEmailLog(req.params.id);
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Transport status (no secrets) for the admin email settings UI. */
+export async function getEmailStatus(req, res, next) {
+  try {
+    res.json({
+      success: true,
+      data: {
+        enabled: env.EMAIL_ENABLED,
+        provider: isGraphMailConfigured() ? 'microsoft_graph' : 'smtp',
+        graph: getGraphMailStatus(),
+        smtp: getSmtpStatus(),
+        fromName: env.EMAIL_FROM_NAME,
+        sender: env.MICROSOFT_SENDER_EMAIL || env.SMTP_FROM_EMAIL || null,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Send a real branded test email (defaults to the admin's own address). */
+export async function sendTestEmail(req, res, next) {
+  try {
+    const to = req.body?.to || req.user?.email;
+    if (!to) {
+      return res.status(400).json({ success: false, message: 'No recipient — pass "to" or sign in with an email.' });
+    }
+    const result = await enqueueEmail({
+      to,
+      templateSlug: 'custom_admin',
+      eventType: 'email.test',
+      eventKey: `email.test:${req.user?._id || 'admin'}:${Date.now()}`,
+      variables: {
+        studentName: 'SkillBee Admin',
+        email: to,
+        title: 'SkillBee email test',
+        message:
+          'This is a test email from your SkillBee LMS. If you can see this, Microsoft 365 email delivery is working correctly.',
+      },
+    });
+    res.status(202).json({ success: true, data: result });
   } catch (err) {
     next(err);
   }

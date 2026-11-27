@@ -382,6 +382,24 @@ export const DEFAULT_TEMPLATES = [
     designVersion: EMAIL_DESIGN_VERSION,
   },
   {
+    slug: 'admin_broadcast',
+    name: 'Admin Broadcast (HTML)',
+    subject: '{{title}}',
+    htmlBody: brandedEmail({
+      preheader: '{{title}}',
+      eyebrow: 'Announcement',
+      heading: '{{title}}',
+      bodyHtml:
+        greeting() +
+        '{{messageHtml}}' +
+        signOff(),
+    }),
+    textBody:
+      'Hi {{studentName}},\n\n{{title}}\n\n{{message}}\n\n— The SkillBee Team',
+    variables: ['studentName', 'email', 'title', 'message', 'messageHtml'],
+    designVersion: EMAIL_DESIGN_VERSION,
+  },
+  {
     slug: 'contact_enquiry_reply',
     name: 'Contact Enquiry Reply',
     subject: 'Re: {{title}} — {{enquiryNumber}}',

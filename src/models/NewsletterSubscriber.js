@@ -27,6 +27,8 @@ const newsletterSubscriberSchema = new mongoose.Schema(
     subscribedAt: { type: Date, default: null },
     unsubscribedAt: { type: Date, default: null },
     source: { type: String, trim: true, maxlength: 80, default: 'website' },
+    title: { type: String, trim: true, maxlength: 120, default: null },
+    message: { type: String, trim: true, maxlength: 1000, default: null },
     deletedAt: { type: Date, default: null },
   },
   { timestamps: true, versionKey: false }
@@ -46,6 +48,8 @@ newsletterSubscriberSchema.methods.toSafeObject = function toSafeObject() {
     subscribedAt: this.subscribedAt,
     unsubscribedAt: this.unsubscribedAt,
     source: this.source,
+    title: this.title,
+    message: this.message,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

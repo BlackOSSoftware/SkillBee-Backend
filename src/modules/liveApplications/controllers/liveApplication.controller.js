@@ -16,6 +16,14 @@ export const listAdmin = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result.data, pagination: result.pagination });
 });
 
+export const exportCsv = asyncHandler(async (req, res) => {
+  const csv = await service.exportAdminApplicationsCsv(req.query);
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="course-applications-${stamp}.csv"`);
+  res.send(csv);
+});
+
 export const getAdmin = asyncHandler(async (req, res) => {
   const application = await service.getAdminApplication(req.params.id);
   res.json({ success: true, data: application });

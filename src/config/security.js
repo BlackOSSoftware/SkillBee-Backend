@@ -111,6 +111,9 @@ export const PERMISSIONS = Object.freeze({
 
   ENQUIRIES_READ: 'enquiries.read',
   ENQUIRIES_MANAGE: 'enquiries.manage',
+
+  /** Grants non-super-admin staff access to general (non-course) student chats. */
+  CHAT_GENERAL_ACCESS: 'chat.general.access',
 });
 
 export const MEDIA_PERMISSIONS = [
@@ -375,6 +378,11 @@ export const PERMISSION_CATALOG = Object.freeze([
     name: 'Manage enquiries and support tickets',
     module: 'enquiries',
   },
+  {
+    code: PERMISSIONS.CHAT_GENERAL_ACCESS,
+    name: 'Access general student chats',
+    module: 'chat',
+  },
 ]);
 
 export const QUESTION_TYPES = Object.freeze([
@@ -485,6 +493,9 @@ export const COURSE_STATUS = Object.freeze({
  * LIVE_SESSION: application-based enrollment reviewed by admin.
  */
 export const COURSE_TYPES = Object.freeze(['FREE', 'PRE_RECORDED', 'LIVE_SESSION']);
+
+/** Application categories accepted by the course-application endpoint. */
+export const APPLICATION_TYPES = Object.freeze(['LIVE_SESSION', 'PRERECORDED']);
 
 export const LIVE_APPLICATION_STATUSES = Object.freeze([
   'PENDING',

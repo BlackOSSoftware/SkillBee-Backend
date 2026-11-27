@@ -8,6 +8,7 @@ import * as reviewController from '../controllers/review.controller.js';
 import {
   courseReviewParamSchema,
   publicReviewListQuery,
+  publicTestimonialQuery,
 } from '../validators/review.validator.js';
 import {
   courseSlugParamSchema,
@@ -18,6 +19,11 @@ const router = Router();
 
 router.get('/featured', publicCourseController.listFeatured);
 router.get('/categories', publicCourseController.listCategories);
+router.get(
+  '/testimonials',
+  validateRequest({ query: publicTestimonialQuery }),
+  reviewController.listPublicTestimonials
+);
 router.get('/', publicCourseController.listCourses);
 router.get(
   '/:id/reviews',

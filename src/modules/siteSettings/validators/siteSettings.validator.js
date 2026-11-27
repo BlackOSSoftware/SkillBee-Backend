@@ -52,6 +52,7 @@ export const siteSettingsPatchBody = z
         country: z.string().trim().max(120).optional(),
         postalCode: z.string().trim().max(20).optional(),
         gstin: optionalGstin,
+        isoCertification: z.string().trim().max(200).optional(),
         businessHours: z.string().trim().max(500).optional(),
       })
       .strict()
