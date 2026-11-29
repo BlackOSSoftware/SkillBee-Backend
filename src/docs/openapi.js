@@ -22,6 +22,8 @@ import { referralsOpenApiPaths, referralsOpenApiTags } from './referrals.openapi
 import { faqsOpenApiPaths, faqsOpenApiTags } from './faqs.openapi.js';
 import { blogsOpenApiPaths, blogsOpenApiTags } from './blogs.openapi.js';
 import { contactOpenApiPaths, contactOpenApiTags } from './contact.openapi.js';
+import { companyStatisticsOpenApiPaths, companyStatisticsOpenApiTags } from './companyStatistics.openapi.js';
+import { googleReviewsOpenApiPaths, googleReviewsOpenApiTags } from './googleReviews.openapi.js';
 
 const errorSchema = {
   type: 'object',
@@ -113,6 +115,8 @@ export const openApiSpec = {
     ...faqsOpenApiTags,
     ...blogsOpenApiTags,
     ...contactOpenApiTags,
+    ...companyStatisticsOpenApiTags,
+    ...googleReviewsOpenApiTags,
   ],
   components: {
     securitySchemes: {
@@ -440,5 +444,7 @@ export const openApiSpec = {
     ...faqsOpenApiPaths,
     ...blogsOpenApiPaths,
     ...contactOpenApiPaths,
+    ...companyStatisticsOpenApiPaths,
+    ...googleReviewsOpenApiPaths,
   },
 };

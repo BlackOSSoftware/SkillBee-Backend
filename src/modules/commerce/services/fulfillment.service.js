@@ -8,6 +8,7 @@ import { sendNotificationEmail } from '../../../services/notifications/email.ser
 import { invalidateCommerceCaches } from '../../../services/cache/invalidation.service.js';
 import { invalidateEnrollmentCaches } from '../../../services/cache/invalidation.service.js';
 import { recalculateEnrollmentProgress } from '../../enrollment/services/progress.service.js';
+import { clearCartForStudent } from './cart.service.js';
 
 /**
  * Idempotent enrollment activation for all order items.
@@ -147,6 +148,9 @@ export async function completePaidOrder(orderId, { paymentId = null, actorId = n
     source: 'system',
   });
   await order.save();
+  // Payment confirmed — safe to clear the cart now (deferred from checkout so
+  // failed/abandoned payments never lose cart items).
+  await clearCartForStudent(order.studentId).catch(() => {});
   await invalidateCommerceCaches({ studentId: order.studentId.toString() });
 
   setImmediate(async () => {
@@ -220,6 +224,7 @@ export async function fulfillFreeOrder(order, user) {
   });
   await order.save();
   await invalidateCommerceCaches({ studentId: order.studentId.toString() });
+  await clearCartForStudent(order.studentId).catch(() => {});
   setImmediate(async () => {
     try {
       const { emitAppEvent } = await import('../../../services/events/eventBus.service.js');

@@ -35,7 +35,17 @@ export const adminListQuery = z.object({
   search: z.string().trim().max(120).optional(),
   startDate: z.string().trim().max(40).optional(),
   endDate: z.string().trim().max(40).optional(),
+  followUp: z.enum(['due', 'scheduled', 'none']).optional(),
+  sort: z.enum(['newest', 'followup']).default('newest'),
 });
+
+export const followUpBody = z
+  .object({
+    /** ISO datetime; null clears the scheduled follow-up. */
+    followUpAt: z.coerce.date().nullable().optional(),
+    note: z.string().trim().max(1000).optional(),
+  })
+  .strict();
 
 export const statusBody = z
   .object({

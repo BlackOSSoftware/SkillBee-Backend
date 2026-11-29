@@ -61,6 +61,11 @@ const contactEnquirySchema = new mongoose.Schema(
     resolvedAt: { type: Date, default: null },
     closedAt: { type: Date, default: null },
     lastActivityAt: { type: Date, default: Date.now, index: true },
+    /** Next staff follow-up reminder; notified once when due. */
+    followUpAt: { type: Date, default: null, index: true },
+    followUpNote: { type: String, trim: true, maxlength: 1000, default: '' },
+    followUpBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    followUpNotifiedAt: { type: Date, default: null },
     deletedAt: { type: Date, default: null, index: true },
   },
   { timestamps: true, versionKey: false }
@@ -105,6 +110,10 @@ contactEnquirySchema.methods.toSafeObject = function toSafeObject({ includeAdmin
     resolvedAt: this.resolvedAt,
     closedAt: this.closedAt,
     lastActivityAt: this.lastActivityAt,
+    followUpAt: this.followUpAt,
+    followUpNote: this.followUpNote || '',
+    followUpBy: this.followUpBy?.toString?.() || null,
+    followUpNotifiedAt: this.followUpNotifiedAt,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

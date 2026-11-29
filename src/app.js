@@ -38,6 +38,8 @@ import { mountBlogRoutes } from './modules/blogs/routes/index.js';
 import { mountContactRoutes } from './modules/contact/routes/index.js';
 import { mountLiveApplicationRoutes } from './modules/liveApplications/routes/index.js';
 import { mountChatRoutes } from './modules/chat/routes/index.js';
+import { mountCompanyStatisticsRoutes } from './modules/companyStatistics/routes/index.js';
+import { mountGoogleReviewsRoutes } from './modules/googleReviews/routes/index.js';
 
 export function createApp() {
   const app = express();
@@ -204,6 +206,8 @@ export function createApp() {
   mountLiveApplicationRoutes(app, env.API_PREFIX);
   mountChatRoutes(app, env.API_PREFIX);
   mountBlogRoutes(app, env.API_PREFIX);
+  mountCompanyStatisticsRoutes(app, env.API_PREFIX);
+  mountGoogleReviewsRoutes(app, env.API_PREFIX);
   // Public brand assets (email logo etc.) — unauthenticated, read-only.
   app.use('/brand', express.static(path.resolve(process.cwd(), 'public', 'brand'), { maxAge: '7d' }));
 

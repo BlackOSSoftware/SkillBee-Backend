@@ -9,6 +9,8 @@ import {
   stopTestDatabase,
 } from './helpers/setup.js';
 import { ROLE_SLUGS } from '../src/config/security.js';
+import { User } from '../src/models/User.js';
+import { hashToken } from '../src/utils/tokens.js';
 
 const API = '/api/v1';
 
@@ -93,6 +95,42 @@ describe('Auth API', () => {
     assert.ok(refresh.body.data.accessToken);
     assert.ok(refresh.body.data.refreshToken);
     assert.notEqual(refresh.body.data.refreshToken, registered.body.data.refreshToken);
+  });
+
+  it('allows a rotated refresh token to be reused within the grace window', async () => {
+    const registered = await request(app)
+      .post(`${API}/auth/register`)
+      .send({ ...studentPayload, email: 'grace@example.com' });
+    const oldRefresh = registered.body.data.refreshToken;
+
+    // First refresh rotates the token.
+    const first = await request(app).post(`${API}/auth/refresh`).send({ refreshToken: oldRefresh });
+    assert.equal(first.status, 200);
+
+    // Simulate a second tab firing the same refresh concurrently (within grace).
+    const second = await request(app).post(`${API}/auth/refresh`).send({ refreshToken: oldRefresh });
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.ok(second.body.data.accessToken);
+  });
+
+  it('rejects a rotated refresh token after the grace window expires', async () => {
+    const registered = await request(app)
+      .post(`${API}/auth/register`)
+      .send({ ...studentPayload, email: 'nograce@example.com' });
+    const oldRefresh = registered.body.data.refreshToken;
+
+    const first = await request(app).post(`${API}/auth/refresh`).send({ refreshToken: oldRefresh });
+    assert.equal(first.status, 200);
+
+    // Force the grace window into the past.
+    const user = await User.findOne({ email: 'nograce@example.com' }).select('+refreshTokens');
+    const entry = user.refreshTokens.find((t) => t.tokenHash === hashToken(oldRefresh));
+    assert.ok(entry, 'rotated token entry should still exist during grace');
+    entry.graceUntil = new Date(Date.now() - 1000);
+    await user.save();
+
+    const second = await request(app).post(`${API}/auth/refresh`).send({ refreshToken: oldRefresh });
+    assert.equal(second.status, 401);
   });
 
   it('blocks students from admin routes', async () => {

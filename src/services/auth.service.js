@@ -19,6 +19,12 @@ import {
   verifyRefreshToken,
 } from '../utils/tokens.js';
 
+/**
+ * How long a rotated refresh token stays valid for duplicate/racing refreshes.
+ * Covers concurrent refreshes from multiple tabs sharing one cookie.
+ */
+const REFRESH_GRACE_MS = 30 * 1000;
+
 function buildTokenPayload(user, role) {
   return {
     sub: user._id.toString(),
@@ -57,8 +63,8 @@ async function issueTokens(user, role) {
   const expiresAt = new Date(Date.now() + parseExpiryToMs(security.refreshToken.expiresIn));
 
   user.refreshTokens = (user.refreshTokens || [])
-    .filter((t) => t.expiresAt > new Date())
-    .slice(-4);
+    .filter((t) => t.expiresAt > new Date() && (!t.graceUntil || t.graceUntil > new Date()))
+    .slice(-9);
   user.refreshTokens.push({ tokenHash, expiresAt });
   await user.save();
 
@@ -174,15 +180,33 @@ export async function refreshSession(refreshToken) {
   }
 
   const tokenHash = hashToken(refreshToken);
+  const now = new Date();
   const stored = user.refreshTokens.find(
-    (t) => t.tokenHash === tokenHash && t.expiresAt > new Date()
+    (t) => t.tokenHash === tokenHash && t.expiresAt > now
   );
 
   if (!stored) {
     throw new AppError('Refresh token revoked or expired', 401, 'INVALID_REFRESH_TOKEN');
   }
 
-  user.refreshTokens = user.refreshTokens.filter((t) => t.tokenHash !== tokenHash);
+  if (stored.rotatedAt) {
+    // Token was already rotated. Allow reuse only inside the short grace
+    // window — concurrent refreshes from multiple tabs share one cookie and
+    // would otherwise log each other out.
+    if (!stored.graceUntil || stored.graceUntil <= now) {
+      throw new AppError('Refresh token revoked or expired', 401, 'INVALID_REFRESH_TOKEN');
+    }
+  } else {
+    // First use: mark rotated but keep the hash valid for REFRESH_GRACE_MS so
+    // a racing duplicate refresh still succeeds instead of forcing logout.
+    stored.rotatedAt = now;
+    stored.graceUntil = new Date(now.getTime() + REFRESH_GRACE_MS);
+  }
+
+  // Prune tokens that are expired or past their rotation grace window.
+  user.refreshTokens = user.refreshTokens.filter(
+    (t) => t.expiresAt > now && (!t.graceUntil || t.graceUntil > now)
+  );
   const tokens = await issueTokens(user, role);
 
   return {

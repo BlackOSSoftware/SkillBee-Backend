@@ -13,8 +13,8 @@ Both share the same `Order`, `Payment`, `Refund`, and enrollment fulfillment pip
 
 1. Student completes checkout with **validated billing country** (not IP alone).
 2. `GET /api/v1/payments/available/:orderId` returns allowed gateways.
-3. India → Razorpay (unless admin `allowedCountries` overrides).
-4. Non-India → PayPal (unless admin restricts/expands countries).
+3. India → Razorpay (PayPal rejected — PayPal India merchants can't accept INR-domestic checkout).
+4. Non-India → PayPal (unless admin restricts/expands countries via `allowedCountries`).
 5. Env flags: `RAZORPAY_ENABLED`, `PAYPAL_ENABLED`.
 
 ## Shared fulfillment

@@ -87,6 +87,15 @@ export async function listAdminEnquiries(query) {
   const filter = { deletedAt: null };
   if (query.status) filter.status = query.status;
   if (query.category) filter.category = query.category;
+  if (query.followUp === 'due') {
+    filter.followUpAt = { $ne: null, $lte: new Date() };
+    filter.followUpNotifiedAt = null;
+  } else if (query.followUp === 'scheduled') {
+    filter.followUpAt = { $ne: null, $gt: new Date() };
+    filter.followUpNotifiedAt = null;
+  } else if (query.followUp === 'none') {
+    filter.followUpAt = null;
+  }
   if (query.startDate || query.endDate) {
     filter.createdAt = {};
     if (query.startDate) filter.createdAt.$gte = query.startDate;
@@ -103,15 +112,52 @@ export async function listAdminEnquiries(query) {
     ];
   }
 
-  const sort = query.sort === 'last_activity' ? { lastActivityAt: -1 } : { createdAt: -1 };
   const skip = getSkip(query);
-  const [rows, total] = await Promise.all([
-    ContactEnquiry.find(filter).sort(sort).skip(skip).limit(query.limit).lean(),
-    ContactEnquiry.countDocuments(filter),
-  ]);
+  let rows;
+  let total;
+  if (query.sort === 'followup') {
+    // Follow-up reminders first (soonest/due on top), then recent activity.
+    // $ifNull pushes enquiries without a follow-up to the end.
+    const pipeline = [
+      { $match: filter },
+      { $addFields: { __followUpSort: { $ifNull: ['$followUpAt', new Date('9999-12-31T00:00:00.000Z')] } } },
+      { $sort: { __followUpSort: 1, lastActivityAt: -1 } },
+      { $skip: skip },
+      { $limit: query.limit },
+      { $project: { __followUpSort: 0 } },
+    ];
+    [rows, total] = await Promise.all([
+      ContactEnquiry.aggregate(pipeline),
+      ContactEnquiry.countDocuments(filter),
+    ]);
+  } else {
+    const sort = query.sort === 'last_activity' ? { lastActivityAt: -1 } : { createdAt: -1 };
+    [rows, total] = await Promise.all([
+      ContactEnquiry.find(filter).sort(sort).skip(skip).limit(query.limit).lean(),
+      ContactEnquiry.countDocuments(filter),
+    ]);
+  }
+
+  // Highlight repeat submitters: same email + same category, other live enquiries.
+  const emails = [...new Set(rows.map((r) => r.email).filter(Boolean))];
+  const dupCounts = new Map();
+  if (emails.length) {
+    const grouped = await ContactEnquiry.aggregate([
+      { $match: { deletedAt: null, email: { $in: emails } } },
+      { $group: { _id: { email: '$email', category: '$category' }, n: { $sum: 1 } } },
+    ]);
+    for (const g of grouped) {
+      dupCounts.set(`${g._id.email}::${g._id.category || 'general'}`, g.n);
+    }
+  }
 
   return {
-    data: rows.map((r) => ContactEnquiry.hydrate(r).toSafeObject()),
+    data: rows.map((r) => {
+      const obj = ContactEnquiry.hydrate(r).toSafeObject();
+      const sameCategory = dupCounts.get(`${r.email}::${r.category || 'general'}`) || 0;
+      obj.duplicateCount = Math.max(0, sameCategory - 1);
+      return obj;
+    }),
     pagination: buildPagination({ page: query.page, limit: query.limit, total }),
   };
 }
@@ -191,6 +237,35 @@ export async function addEnquiryNote(req, id, input) {
     createdAt: new Date(),
   });
   if (enquiry.internalNotes.length > 100) enquiry.internalNotes = enquiry.internalNotes.slice(-100);
+  enquiry.lastActivityAt = new Date();
+  await enquiry.save();
+  return enquiry.toSafeObject({ includeAdmin: true });
+}
+
+/**
+ * Schedule / reschedule / clear the staff follow-up reminder for an enquiry.
+ * `followUpAt: null` clears it. A changed time re-arms the notification.
+ */
+export async function setEnquiryFollowUp(req, id, input) {
+  const enquiry = await getEnquiryOrThrow(id);
+  const note = cleanText(input.note || '', 1000);
+
+  if (input.followUpAt == null) {
+    enquiry.followUpAt = null;
+    enquiry.followUpNote = '';
+    enquiry.followUpBy = null;
+    enquiry.followUpNotifiedAt = null;
+  } else {
+    const at = new Date(input.followUpAt);
+    if (Number.isNaN(at.getTime())) {
+      throw new AppError('Invalid follow-up date', 400, 'INVALID_FOLLOW_UP_DATE');
+    }
+    const changed = !enquiry.followUpAt || enquiry.followUpAt.getTime() !== at.getTime();
+    enquiry.followUpAt = at;
+    enquiry.followUpNote = note;
+    enquiry.followUpBy = req.user._id;
+    if (changed) enquiry.followUpNotifiedAt = null;
+  }
   enquiry.lastActivityAt = new Date();
   await enquiry.save();
   return enquiry.toSafeObject({ includeAdmin: true });

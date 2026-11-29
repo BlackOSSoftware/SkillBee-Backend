@@ -59,6 +59,15 @@ export async function addEnquiryNote(req, res, next) {
   }
 }
 
+export async function setEnquiryFollowUp(req, res, next) {
+  try {
+    const data = await enquiryService.setEnquiryFollowUp(req, req.params.id, req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getEnquiryHistory(req, res, next) {
   try {
     const data = await enquiryService.getEnquiryHistory(req.params.id);

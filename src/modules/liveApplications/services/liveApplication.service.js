@@ -132,6 +132,15 @@ function buildAdminFilter(query = {}) {
   if (query.applicationType) filter.applicationType = query.applicationType;
   if (query.liveCourse) filter.liveCourse = query.liveCourse;
   if (query.courseInterested) filter.courseInterested = query.courseInterested;
+  if (query.followUp === 'due') {
+    filter.followUpAt = { $ne: null, $lte: new Date() };
+    filter.followUpNotifiedAt = null;
+  } else if (query.followUp === 'scheduled') {
+    filter.followUpAt = { $ne: null, $gt: new Date() };
+    filter.followUpNotifiedAt = null;
+  } else if (query.followUp === 'none') {
+    filter.followUpAt = null;
+  }
   if (query.startDate || query.endDate) {
     filter.createdAt = {};
     const start = query.startDate ? new Date(query.startDate) : null;
@@ -165,19 +174,7 @@ export async function listAdminApplications(query) {
 
   const filter = buildAdminFilter(query);
 
-  const [rows, total] = await Promise.all([
-    LiveCourseApplication.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('liveCourse', 'title slug courseType')
-      .populate('student', 'firstName lastName email')
-      .populate('reviewedBy', 'firstName lastName email')
-      .lean(),
-    LiveCourseApplication.countDocuments(filter),
-  ]);
-
-  const data = rows.map((r) => ({
+  const mapRow = (r) => ({
     ...r,
     id: r._id.toString(),
     liveCourse: r.liveCourse?._id
@@ -204,7 +201,47 @@ export async function listAdminApplications(query) {
           email: r.reviewedBy.email,
         }
       : r.reviewedBy,
-  }));
+  });
+
+  const populateOpts = [
+    { path: 'liveCourse', select: 'title slug courseType' },
+    { path: 'student', select: 'firstName lastName email' },
+    { path: 'reviewedBy', select: 'firstName lastName email' },
+  ];
+
+  let rows;
+  let total;
+  if (query.sort === 'followup') {
+    // Follow-up reminders first (soonest/due on top); $ifNull pushes the rest last.
+    const idDocs = await LiveCourseApplication.aggregate([
+      { $match: filter },
+      { $addFields: { __fu: { $ifNull: ['$followUpAt', new Date('9999-12-31T00:00:00.000Z')] } } },
+      { $sort: { __fu: 1, createdAt: -1 } },
+      { $skip: skip },
+      { $limit: limit },
+      { $project: { _id: 1 } },
+    ]);
+    const ids = idDocs.map((d) => d._id);
+    total = await LiveCourseApplication.countDocuments(filter);
+    const docs = ids.length
+      ? await LiveCourseApplication.find({ _id: { $in: ids } }).populate(populateOpts).lean()
+      : [];
+    const order = new Map(ids.map((id, i) => [id.toString(), i]));
+    docs.sort((a, b) => (order.get(a._id.toString()) ?? 0) - (order.get(b._id.toString()) ?? 0));
+    rows = docs;
+  } else {
+    [rows, total] = await Promise.all([
+      LiveCourseApplication.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate(populateOpts)
+        .lean(),
+      LiveCourseApplication.countDocuments(filter),
+    ]);
+  }
+
+  const data = rows.map(mapRow);
 
   return { data, pagination: buildPagination({ page, limit, total }) };
 }
@@ -226,6 +263,9 @@ const CSV_HEADERS = [
   'Course',
   'How Did You Hear About Us',
   'Status',
+  'Admin Remarks',
+  'Follow-up At',
+  'Follow-up Note',
   'Submitted At',
   'Comment',
 ];
@@ -260,6 +300,9 @@ export async function exportAdminApplicationsCsv(query = {}) {
         courseTitle,
         r.referralSource,
         r.status,
+        r.adminRemarks,
+        r.followUpAt ? new Date(r.followUpAt).toISOString() : '',
+        r.followUpNote,
         r.createdAt ? new Date(r.createdAt).toISOString() : '',
         r.comment,
       ]
@@ -278,7 +321,10 @@ export async function getAdminApplication(id) {
     .populate('reviewedBy', 'firstName lastName email')
     .populate('convertedEnrollment');
   if (!app) throw new AppError('Application not found', 404, 'APPLICATION_NOT_FOUND');
-  return app;
+  // Plain object with explicit `id` — the admin UI mutates via app.id.
+  const obj = app.toObject();
+  obj.id = app._id.toString();
+  return obj;
 }
 
 export async function updateApplicationStatus(req, id, status) {
@@ -294,6 +340,35 @@ export async function updateApplicationStatus(req, id, status) {
   app.status = status;
   app.reviewedBy = req.user._id;
   app.reviewedAt = new Date();
+  await app.save();
+  return app.toSafeObject();
+}
+
+/**
+ * Schedule / reschedule / clear the staff follow-up reminder for an application.
+ * `followUpAt: null` clears it. A changed time re-arms the notification.
+ */
+export async function setApplicationFollowUp(req, id, input) {
+  const app = await LiveCourseApplication.findOne({ _id: id, deletedAt: null });
+  if (!app) throw new AppError('Application not found', 404, 'APPLICATION_NOT_FOUND');
+  const note = (input.note || '').trim().slice(0, 1000);
+
+  if (input.followUpAt == null) {
+    app.followUpAt = null;
+    app.followUpNote = '';
+    app.followUpBy = null;
+    app.followUpNotifiedAt = null;
+  } else {
+    const at = new Date(input.followUpAt);
+    if (Number.isNaN(at.getTime())) {
+      throw new AppError('Invalid follow-up date', 400, 'INVALID_FOLLOW_UP_DATE');
+    }
+    const changed = !app.followUpAt || app.followUpAt.getTime() !== at.getTime();
+    app.followUpAt = at;
+    app.followUpNote = note;
+    app.followUpBy = req.user._id;
+    if (changed) app.followUpNotifiedAt = null;
+  }
   await app.save();
   return app.toSafeObject();
 }

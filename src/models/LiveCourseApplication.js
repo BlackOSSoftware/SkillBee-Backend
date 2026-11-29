@@ -74,6 +74,11 @@ const liveCourseApplicationSchema = new mongoose.Schema(
       ref: 'CourseEnrollment',
       default: null,
     },
+    /** Staff follow-up reminder — notifies admins when due. */
+    followUpAt: { type: Date, default: null, index: true },
+    followUpNote: { type: String, trim: true, maxlength: 1000, default: '' },
+    followUpBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    followUpNotifiedAt: { type: Date, default: null },
     deletedAt: { type: Date, default: null, index: true },
   },
   { timestamps: true, versionKey: false }
@@ -111,6 +116,10 @@ liveCourseApplicationSchema.methods.toSafeObject = function toSafeObject() {
     reviewedBy: this.reviewedBy?.toString?.() || this.reviewedBy || null,
     reviewedAt: this.reviewedAt,
     convertedEnrollment: this.convertedEnrollment?.toString?.() || this.convertedEnrollment || null,
+    followUpAt: this.followUpAt,
+    followUpNote: this.followUpNote || '',
+    followUpBy: this.followUpBy?.toString?.() || null,
+    followUpNotifiedAt: this.followUpNotifiedAt,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

@@ -17,6 +17,7 @@ export const NOTIFICATION_TYPES = Object.freeze([
   'referral_submitted',
   'blog_published',
   'newsletter_subscription',
+  'enquiry_follow_up',
 ]);
 
 export const DELIVERY_STATUS = Object.freeze({

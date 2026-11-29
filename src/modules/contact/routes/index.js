@@ -10,6 +10,7 @@ import {
   adminTicketListQuery,
   createEnquiryBody,
   createTicketBody,
+  enquiryFollowUpBody,
   enquiryNoteBody,
   enquiryReplyBody,
   enquiryStatusBody,
@@ -87,6 +88,12 @@ export function mountContactRoutes(app, apiPrefix) {
     requirePermissions(PERMISSIONS.ENQUIRIES_MANAGE),
     validateRequest({ params: idParam, body: enquiryNoteBody }),
     contactController.addEnquiryNote
+  );
+  adminEnquiries.patch(
+    '/:id/follow-up',
+    requirePermissions(PERMISSIONS.ENQUIRIES_MANAGE),
+    validateRequest({ params: idParam, body: enquiryFollowUpBody }),
+    contactController.setEnquiryFollowUp
   );
   adminEnquiries.get(
     '/:id/history',

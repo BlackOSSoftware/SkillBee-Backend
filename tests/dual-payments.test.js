@@ -210,7 +210,7 @@ describe('Dual payment gateways — Razorpay + PayPal', () => {
     void admin;
   });
 
-  it('routes India billing to Razorpay and activates enrollment', async () => {
+  it('routes India billing to Razorpay and rejects PayPal', async () => {
     const checkout = await request(app)
       .post(`${API}/student/checkout`)
       .set('Authorization', `Bearer ${indiaToken}`)
@@ -236,7 +236,7 @@ describe('Dual payment gateways — Razorpay + PayPal', () => {
     assert.equal(create.body.data.provider, 'razorpay');
     assert.equal(create.body.data.currency, 'INR');
 
-    // Reject PayPal for IN
+    // PayPal is not offered for India→India checkout
     const pp = await request(app)
       .post(`${API}/payments/paypal/create-order`)
       .set('Authorization', `Bearer ${indiaToken}`)
@@ -250,7 +250,6 @@ describe('Dual payment gateways — Razorpay + PayPal', () => {
     });
     assert.equal(count, 0);
   });
-
   it('routes international billing to PayPal with FX snapshot and captures', async () => {
     const checkout = await request(app)
       .post(`${API}/student/checkout`)

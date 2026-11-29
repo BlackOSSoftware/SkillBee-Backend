@@ -7,6 +7,7 @@ import { validateRequest } from '../../../middleware/validate.js';
 import * as ctrl from '../controllers/liveApplication.controller.js';
 import {
   adminListQuery,
+  followUpBody,
   idParam,
   remarksBody,
   statusBody,
@@ -58,6 +59,11 @@ export function mountLiveApplicationRoutes(app, apiPrefix) {
     '/:id/remarks',
     validateRequest({ params: idParam, body: remarksBody }),
     ctrl.updateRemarks
+  );
+  adminApplications.patch(
+    '/:id/follow-up',
+    validateRequest({ params: idParam, body: followUpBody }),
+    ctrl.setFollowUp
   );
   adminApplications.post(
     '/:id/convert',

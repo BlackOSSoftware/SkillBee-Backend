@@ -36,15 +36,24 @@ export const enquiryNoteBody = z
   })
   .strict();
 
+export const enquiryFollowUpBody = z
+  .object({
+    /** ISO datetime; null clears the scheduled follow-up. */
+    followUpAt: z.coerce.date().nullable().optional(),
+    note: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
 export const adminEnquiryListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(200).optional(),
   status: statusEnum.optional(),
   category: z.enum(ENQUIRY_CATEGORIES).optional(),
+  followUp: z.enum(['due', 'scheduled', 'none']).optional(),
   startDate: z.coerce.date().optional(),
   endDate: z.coerce.date().optional(),
-  sort: z.enum(['newest', 'last_activity']).default('newest'),
+  sort: z.enum(['newest', 'last_activity', 'followup']).default('newest'),
 });
 
 export const createTicketBody = z

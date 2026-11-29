@@ -48,6 +48,13 @@ async function bootstrap() {
   } catch (err) {
     console.warn('[email-worker] start skipped:', err.message);
   }
+  try {
+    const { startEnquiryFollowUpScheduler } = await import('./modules/contact/services/followUp.service.js');
+    startEnquiryFollowUpScheduler();
+    console.log('[enquiry-followup] scheduler started');
+  } catch (err) {
+    console.warn('[enquiry-followup] scheduler skipped:', err.message);
+  }
 
   const app = createApp();
 

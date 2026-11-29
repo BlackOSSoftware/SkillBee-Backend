@@ -8,6 +8,9 @@ const refreshTokenSchema = new mongoose.Schema(
     tokenHash: { type: String, required: true },
     expiresAt: { type: Date, required: true },
     createdAt: { type: Date, default: Date.now },
+    /** Set when the token is rotated; stays usable until graceUntil (multi-tab race). */
+    rotatedAt: { type: Date, default: null },
+    graceUntil: { type: Date, default: null },
   },
   { _id: false }
 );

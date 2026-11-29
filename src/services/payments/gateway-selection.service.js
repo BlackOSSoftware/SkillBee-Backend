@@ -46,6 +46,8 @@ export async function listAvailableGateways({ billingCountry, preferredGateway }
         });
       }
     } else if (!INDIA.has(country)) {
+      // PayPal India merchants cannot accept INR-domestic checkout — PayPal is
+      // international-only. Currency conversion is NOT a bypass for domestic rules.
       gateways.push({
         provider: 'paypal',
         currency: env.PAYPAL_CURRENCY || 'USD',

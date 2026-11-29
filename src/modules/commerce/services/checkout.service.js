@@ -14,7 +14,7 @@ import {
   consumeCouponUsage,
 } from './coupon.service.js';
 import { allocateOrderNumber } from './orderNumber.service.js';
-import { clearCartForStudent, getCartCourseIds } from './cart.service.js';
+import { getCartCourseIds } from './cart.service.js';
 import { fulfillFreeOrder } from './fulfillment.service.js';
 import { eligibleSubtotalPaise } from './discount.engine.js';
 
@@ -166,9 +166,8 @@ export async function checkout(req, input) {
     });
   }
 
-  if (input.useCart || input.clearCart) {
-    await clearCartForStudent(req.user._id);
-  }
+  // Cart is cleared on successful fulfillment (completePaidOrder/fulfillFreeOrder),
+  // not here — a failed/abandoned payment must not lose the student's cart.
 
   await invalidateCommerceCaches({ studentId: req.user._id.toString() });
 

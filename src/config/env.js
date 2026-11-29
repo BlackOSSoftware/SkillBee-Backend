@@ -68,6 +68,18 @@ const envSchema = z.object({
   CLOUDINARY_API_SECRET: z.string().optional().default(''),
   CLOUDINARY_UPLOAD_FOLDER: z.string().default('skillbee'),
 
+  // Google Business Profile reviews (optional — integration disabled when unset)
+  GOOGLE_REVIEWS_ENABLED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v === 'true' || v === '1'),
+  GOOGLE_CLIENT_ID: z.string().optional().default(''),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
+  GOOGLE_REFRESH_TOKEN: z.string().optional().default(''),
+  GOOGLE_BUSINESS_ACCOUNT_ID: z.string().optional().default(''),
+  GOOGLE_BUSINESS_LOCATION_ID: z.string().optional().default(''),
+
   // Redis cache (optional — APIs work when disabled/unavailable). Opt-in via REDIS_ENABLED=true
   REDIS_ENABLED: z
     .string()

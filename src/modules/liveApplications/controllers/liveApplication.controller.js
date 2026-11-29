@@ -47,6 +47,11 @@ export const updateRemarks = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { application } });
 });
 
+export const setFollowUp = asyncHandler(async (req, res) => {
+  const application = await service.setApplicationFollowUp(req, req.params.id, req.body);
+  res.json({ success: true, data: { application } });
+});
+
 export const convert = asyncHandler(async (req, res) => {
   const result = await service.convertApplication(req, req.params.id);
   res.json({ success: true, data: result });
