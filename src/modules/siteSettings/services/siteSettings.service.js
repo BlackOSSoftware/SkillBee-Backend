@@ -42,6 +42,16 @@ export async function updateSiteSettings(req, input) {
     const next = { ...current };
     for (const [k, v] of Object.entries(input.contact)) {
       if (v === undefined) continue;
+      if (k === 'secondOffice' && v && typeof v === 'object') {
+        const currentOffice = next.secondOffice?.toObject?.() || next.secondOffice || {};
+        const merged = { ...currentOffice };
+        for (const [ok, ov] of Object.entries(v)) {
+          if (ov === undefined) continue;
+          merged[ok] = clean(ov, ok === 'address' ? 500 : 120);
+        }
+        next.secondOffice = merged;
+        continue;
+      }
       if (k === 'gstin') next[k] = clean(String(v).toUpperCase(), 15);
       else if (k === 'email') next[k] = clean(String(v).toLowerCase(), 254);
       else next[k] = clean(v, 500);

@@ -40,6 +40,7 @@ import { mountLiveApplicationRoutes } from './modules/liveApplications/routes/in
 import { mountChatRoutes } from './modules/chat/routes/index.js';
 import { mountCompanyStatisticsRoutes } from './modules/companyStatistics/routes/index.js';
 import { mountGoogleReviewsRoutes } from './modules/googleReviews/routes/index.js';
+import { mountServicesRoutes } from './modules/services/routes/index.js';
 
 export function createApp() {
   const app = express();
@@ -64,10 +65,30 @@ export function createApp() {
       crossOriginEmbedderPolicy: false,
     })
   );
+  // Allowed frontend origins: student app (3000), admin console (3001), instructor console (3002)
+  const allowedOrigins = [
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'https://skill-nee-learner.vercel.app',
+    'https://skillbee-controller.vercel.app',
+  ];
   app.use(
     cors({
-      // Allowed frontend origins: student app (3000), admin console (3001), instructor console (3002)
-      origin: ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3002', 'https://skill-nee-learner.vercel.app', 'https://skillbee-controller.vercel.app'],
+      origin: (origin, callback) => {
+        // Non-browser clients (Flutter mobile, curl) send no Origin header.
+        if (!origin) return callback(null, true);
+        if (allowedOrigins.includes(origin)) return callback(null, true);
+        // Dev only: Flutter web (`flutter run -d chrome`) picks a random
+        // localhost port — allow any localhost origin outside production.
+        if (
+          env.NODE_ENV !== 'production' &&
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+        ) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: [
@@ -208,6 +229,7 @@ export function createApp() {
   mountBlogRoutes(app, env.API_PREFIX);
   mountCompanyStatisticsRoutes(app, env.API_PREFIX);
   mountGoogleReviewsRoutes(app, env.API_PREFIX);
+  mountServicesRoutes(app, env.API_PREFIX);
   // Public brand assets (email logo etc.) — unauthenticated, read-only.
   app.use('/brand', express.static(path.resolve(process.cwd(), 'public', 'brand'), { maxAge: '7d' }));
 

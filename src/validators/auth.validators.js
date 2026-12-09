@@ -26,6 +26,15 @@ export const registerSchema = z.object({
   profile: z.record(z.any()).optional(),
 });
 
+export const verifyEmailSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your email'),
+});
+
+export const resendVerificationSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+});
+
 export const loginSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
   password: z.string().min(1, 'Password is required'),

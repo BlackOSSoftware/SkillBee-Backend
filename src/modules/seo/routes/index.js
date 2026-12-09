@@ -4,10 +4,13 @@ import { requirePermissions } from '../../../middleware/authorize.js';
 import { PERMISSIONS } from '../../../config/security.js';
 import { validateRequest } from '../../../middleware/validate.js';
 import * as seoController from '../controllers/seo.controller.js';
+import { listServicesForSeo } from '../../services/controllers/services.controller.js';
 import {
   courseIdParam,
   courseSeoPatchBody,
   courseListQuery,
+  serviceSeoPatchBody,
+  serviceIdParam,
   idParam,
   pageSeoPatchBody,
   redirectCreateBody,
@@ -80,6 +83,27 @@ export function mountSeoRoutes(app, apiPrefix) {
     '/courses/:id',
     validateRequest({ params: courseIdParam, body: courseSeoPatchBody }),
     seoController.patchCourseSeo
+  );
+
+  adminSeo.get(
+    '/services',
+    validateRequest({ query: z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      search: z.string().trim().max(200).optional(),
+    }) }),
+    listServicesForSeo
+  );
+
+  adminSeo.get(
+    '/services/:id',
+    validateRequest({ params: serviceIdParam }),
+    seoController.getServiceSeo
+  );
+  adminSeo.patch(
+    '/services/:id',
+    validateRequest({ params: serviceIdParam, body: serviceSeoPatchBody }),
+    seoController.patchServiceSeo
   );
 
   adminSeo.get(

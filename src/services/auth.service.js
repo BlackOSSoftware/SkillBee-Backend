@@ -1,9 +1,16 @@
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { ROLE_SLUGS, USER_STATUS, security } from '../config/security.js';
 import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Role } from '../models/Role.js';
 import { PasswordResetToken } from '../models/PasswordResetToken.js';
+import {
+  EmailVerificationOtp,
+  generateOtp,
+  hashOtp,
+} from '../models/EmailVerificationOtp.js';
+import { enqueueEmail } from '../modules/email/services/emailQueue.service.js';
 import { AppError } from '../utils/AppError.js';
 import { normalizePhone } from '../utils/phone.js';
 import {
@@ -78,10 +85,96 @@ async function findActiveUserByEmail(email, extraSelect = '') {
     .populate('roleId');
 }
 
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+async function sendVerificationOtp(email, firstName, otp, eventKey) {
+  await enqueueEmail({
+    to: email,
+    templateSlug: 'email_verification',
+    eventType: 'auth.email_verification',
+    eventKey,
+    variables: {
+      studentName: firstName,
+      email,
+      otp,
+    },
+  });
+}
+
+/**
+ * Step 1 of registration: validate + store a pending verification and email
+ * a 6-digit OTP. The account is only created in verifyEmailOtp().
+ */
 export async function registerUser(input) {
   const email = input.email.toLowerCase();
   const existing = await User.findOne({ email, deletedAt: null });
   if (existing) {
+    throw new AppError('Email already registered', 409, 'EMAIL_EXISTS');
+  }
+
+  const passwordHash = await bcrypt.hash(input.password, security.bcryptRounds);
+  const otp = generateOtp();
+  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+
+  // Supersede any earlier pending OTP for this email.
+  await EmailVerificationOtp.updateMany(
+    { email, purpose: 'REGISTER', consumedAt: null },
+    { $set: { consumedAt: new Date() } }
+  );
+
+  await EmailVerificationOtp.create({
+    email,
+    purpose: 'REGISTER',
+    otpHash: hashOtp(otp),
+    payload: {
+      firstName: input.firstName,
+      lastName: input.lastName,
+      phone: normalizePhone(input.phone) || '',
+      passwordHash,
+    },
+    expiresAt,
+  });
+
+  await sendVerificationOtp(
+    email,
+    input.firstName,
+    otp,
+    `auth.verify:${email}:${Date.now()}`
+  );
+
+  return {
+    requiresVerification: true,
+    email,
+    expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+  };
+}
+
+/** Step 2: verify the OTP and create the account + session. */
+export async function verifyEmailOtp({ email, otp }) {
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const record = await EmailVerificationOtp.findOne({
+    email: normalizedEmail,
+    purpose: 'REGISTER',
+    consumedAt: null,
+  }).sort({ createdAt: -1 });
+
+  if (!record || record.expiresAt < new Date()) {
+    throw new AppError('Verification code expired — please register again', 400, 'OTP_EXPIRED');
+  }
+  if (record.attempts >= OTP_MAX_ATTEMPTS) {
+    throw new AppError('Too many attempts — please request a new code', 429, 'OTP_TOO_MANY_ATTEMPTS');
+  }
+  if (record.otpHash !== hashOtp(String(otp).trim())) {
+    record.attempts += 1;
+    await record.save();
+    throw new AppError('Invalid verification code', 400, 'OTP_INVALID');
+  }
+
+  const existing = await User.findOne({ email: normalizedEmail, deletedAt: null });
+  if (existing) {
+    record.consumedAt = new Date();
+    await record.save();
     throw new AppError('Email already registered', 409, 'EMAIL_EXISTS');
   }
 
@@ -90,17 +183,21 @@ export async function registerUser(input) {
     throw new AppError('Student role is not configured', 500, 'ROLE_MISSING');
   }
 
+  const { firstName, lastName, phone, passwordHash } = record.payload;
   const user = new User({
-    firstName: input.firstName,
-    lastName: input.lastName,
-    email,
-    phone: normalizePhone(input.phone),
+    firstName,
+    lastName,
+    email: normalizedEmail,
+    phone: phone || undefined,
     roleId: studentRole._id,
     status: USER_STATUS.ACTIVE,
-    profile: input.profile || {},
+    emailVerified: true,
   });
-  await user.setPassword(input.password);
+  user.passwordHash = passwordHash;
   await user.save();
+
+  record.consumedAt = new Date();
+  await record.save();
 
   const withTokens = await User.findById(user._id).select('+refreshTokens');
   const tokens = await issueTokens(withTokens, studentRole);
@@ -126,6 +223,36 @@ export async function registerUser(input) {
     accessToken: tokens.accessToken,
     refreshToken: tokens.refreshToken,
   };
+}
+
+/** Resend the registration OTP (only while a pending verification exists). */
+export async function resendVerificationOtp({ email }) {
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const record = await EmailVerificationOtp.findOne({
+    email: normalizedEmail,
+    purpose: 'REGISTER',
+    consumedAt: null,
+    expiresAt: { $gt: new Date() },
+  }).sort({ createdAt: -1 });
+
+  if (!record) {
+    throw new AppError('No pending verification — please register again', 400, 'OTP_NOT_FOUND');
+  }
+
+  const otp = generateOtp();
+  record.otpHash = hashOtp(otp);
+  record.attempts = 0;
+  record.expiresAt = new Date(Date.now() + OTP_TTL_MS);
+  await record.save();
+
+  await sendVerificationOtp(
+    normalizedEmail,
+    record.payload.firstName,
+    otp,
+    `auth.verify:${normalizedEmail}:${Date.now()}`
+  );
+
+  return { sent: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000) };
 }
 
 export async function loginUser({ email, password }) {
@@ -360,7 +487,6 @@ export async function requestPasswordReset(email) {
 
   return {
     message: 'If that email exists, a reset link has been sent',
-    ...(process.env.NODE_ENV !== 'production' ? { resetToken: rawToken } : {}),
   };
 }
 

@@ -8,8 +8,10 @@ import {
   loginSchema,
   refreshSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   updateProfileSchema,
+  verifyEmailSchema,
 } from '../validators/auth.validators.js';
 import { profileImageUpload, rejectProtectedProfileFields } from '../middleware/profile.js';
 import { handleMediaMulterError } from '../modules/media/middleware/upload.middleware.js';
@@ -17,6 +19,8 @@ import { handleMediaMulterError } from '../modules/media/middleware/upload.middl
 const router = Router();
 
 router.post('/register', authRateLimiter, validate(registerSchema), authController.register);
+router.post('/verify-email', authRateLimiter, validate(verifyEmailSchema), authController.verifyEmail);
+router.post('/resend-verification', authRateLimiter, validate(resendVerificationSchema), authController.resendVerification);
 router.post('/login', authRateLimiter, validate(loginSchema), authController.login);
 router.post('/refresh', authRateLimiter, validate(refreshSchema), authController.refresh);
 router.post('/logout', authenticate, authController.logout);

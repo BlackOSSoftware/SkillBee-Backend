@@ -1,5 +1,17 @@
 import mongoose from 'mongoose';
 
+const officeSchema = new mongoose.Schema(
+  {
+    name: { type: String, trim: true, maxlength: 120, default: '' },
+    address: { type: String, trim: true, maxlength: 500, default: '' },
+    city: { type: String, trim: true, maxlength: 120, default: '' },
+    state: { type: String, trim: true, maxlength: 120, default: '' },
+    country: { type: String, trim: true, maxlength: 120, default: '' },
+    postalCode: { type: String, trim: true, maxlength: 20, default: '' },
+  },
+  { _id: false }
+);
+
 const contactSchema = new mongoose.Schema(
   {
     companyName: { type: String, trim: true, maxlength: 200, default: '' },
@@ -15,6 +27,7 @@ const contactSchema = new mongoose.Schema(
     gstin: { type: String, trim: true, uppercase: true, maxlength: 15, default: '' },
     isoCertification: { type: String, trim: true, maxlength: 200, default: '' },
     businessHours: { type: String, trim: true, maxlength: 500, default: '' },
+    secondOffice: { type: officeSchema, default: () => ({}) },
   },
   { _id: false }
 );
@@ -71,6 +84,14 @@ siteSettingsSchema.methods.toPublicObject = function toPublicObject() {
       isoCertification: c.isoCertification || '',
       gstin: c.gstin || '',
       businessHours: c.businessHours || '',
+      secondOffice: {
+        name: c.secondOffice?.name || '',
+        address: c.secondOffice?.address || '',
+        city: c.secondOffice?.city || '',
+        state: c.secondOffice?.state || '',
+        country: c.secondOffice?.country || '',
+        postalCode: c.secondOffice?.postalCode || '',
+      },
     },
     socialLinks: {
       facebook: s.facebook || '',

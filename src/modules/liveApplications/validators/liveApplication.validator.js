@@ -17,7 +17,7 @@ export const submitApplicationBody = z
     whatsappNumber: z.string().trim().regex(phoneRegex, 'Invalid WhatsApp number'),
     currentCompany: z.string().trim().max(200).optional().default(''),
     currentCity: z.string().trim().min(1).max(120),
-    courseInterested: z.enum(LIVE_COURSE_INTERESTS),
+    courseInterested: z.enum(LIVE_COURSE_INTERESTS).optional(),
     liveCourse: objectId,
     applicationType: z.enum(APPLICATION_TYPES).optional().default('LIVE_SESSION'),
     referralSource: z.enum(LIVE_COURSE_REFERRAL_SOURCES),

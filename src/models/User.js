@@ -34,7 +34,6 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: true,
-      unique: true,
       lowercase: true,
       trim: true,
       index: true,
@@ -112,6 +111,12 @@ const userSchema = new mongoose.Schema(
 
 userSchema.index({ deletedAt: 1, status: 1 });
 userSchema.index({ email: 1, deletedAt: 1 });
+// Email must be unique only among active (non-deleted) users —
+// soft-deleted accounts must not block re-registration.
+userSchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { deletedAt: null }, name: 'email_active_unique' }
+);
 
 userSchema.pre('validate', function normalizeFields(next) {
   if (this.phone) {

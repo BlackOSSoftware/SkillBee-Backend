@@ -41,8 +41,8 @@ const liveCourseApplicationSchema = new mongoose.Schema(
     currentCity: { type: String, required: true, trim: true, maxlength: 120 },
     courseInterested: {
       type: String,
-      required: true,
       enum: LIVE_COURSE_INTERESTS,
+      default: undefined,
     },
     liveCourse: {
       type: mongoose.Schema.Types.ObjectId,
@@ -107,7 +107,7 @@ liveCourseApplicationSchema.methods.toSafeObject = function toSafeObject() {
     whatsappNumber: this.whatsappNumber,
     currentCompany: this.currentCompany,
     currentCity: this.currentCity,
-    courseInterested: this.courseInterested,
+    courseInterested: this.courseInterested || '',
     liveCourse: this.liveCourse?.toString?.() || this.liveCourse,
     referralSource: this.referralSource,
     comment: this.comment,

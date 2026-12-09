@@ -3,6 +3,7 @@ import { Blog, BLOG_STATUS } from '../../../models/Blog.js';
 import { BlogCategory } from '../../../models/BlogCategory.js';
 import { Course } from '../../../models/Course.js';
 import { PageSeo } from '../../../models/PageSeo.js';
+import { Service } from '../../../models/Service.js';
 import { getOrSetCache } from '../../../services/cache/cache.service.js';
 import {
   absoluteUrl,
@@ -89,6 +90,28 @@ export async function collectSitemapUrls() {
         priority: '0.8',
       });
     }
+  }
+
+  const services = await Service.find({
+    deletedAt: null,
+    status: 'published',
+    'seo.robotsIndex': { $ne: false },
+  })
+    .select('slug seo.canonicalUrl seo.robotsIndex updatedAt publishedAt')
+    .lean();
+
+  for (const s of services) {
+    if (s.seo?.robotsIndex === false) continue;
+    const path = `/services/${s.slug}`;
+    const loc = s.seo?.canonicalUrl || absoluteUrl(settings.siteUrl, path);
+    push({
+      loc,
+      lastmod: (s.updatedAt || s.publishedAt)
+        ? new Date(s.updatedAt || s.publishedAt).toISOString()
+        : undefined,
+      changefreq: 'weekly',
+      priority: '0.8',
+    });
   }
 
   const blogs = await Blog.find({

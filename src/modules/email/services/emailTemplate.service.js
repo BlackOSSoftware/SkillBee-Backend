@@ -24,6 +24,7 @@ export const ALLOWED_TEMPLATE_VARS = Object.freeze([
   'previousStatus',
   'newStatus',
   'applicationNumber',
+  'otp',
 ]);
 
 /** Variables inserted raw (already sanitized by the caller) — never escaped. */
@@ -59,43 +60,68 @@ export function renderTemplate(template, variables = {}) {
   };
 }
 
-export async function ensureDefaultTemplates() {
+let ensurePromise = null;
+
+export function ensureDefaultTemplates() {
+  if (!ensurePromise) {
+    ensurePromise = ensureDefaultTemplatesInner().catch((err) => {
+      ensurePromise = null; // allow retry on next call
+      throw err;
+    });
+  }
+  return ensurePromise;
+}
+
+async function ensureDefaultTemplatesInner() {
+  // One read, then only write what is actually missing or outdated —
+  // previously this ran ~34 sequential writes on every cold start (~50s).
+  const existing = await EmailTemplate.find(
+    { slug: { $in: DEFAULT_TEMPLATES.map((t) => t.slug) } },
+    { slug: 1, isSystem: 1, designVersion: 1 }
+  ).lean();
+  const bySlug = new Map(existing.map((d) => [d.slug, d]));
+
+  const ops = [];
   for (const t of DEFAULT_TEMPLATES) {
+    const cur = bySlug.get(t.slug);
+    if (!cur) {
+      ops.push({
+        updateOne: {
+          filter: { slug: t.slug },
+          update: {
+            $setOnInsert: { ...t, isSystem: true, isActive: true },
+          },
+          upsert: true,
+        },
+      });
+      continue;
+    }
+    const outdated =
+      cur.isSystem === true &&
+      (cur.designVersion == null || cur.designVersion < EMAIL_DESIGN_VERSION);
+    if (outdated) {
+      ops.push({
+        updateOne: {
+          filter: { slug: t.slug, isSystem: true },
+          update: {
+            $set: {
+              name: t.name,
+              subject: t.subject,
+              htmlBody: t.htmlBody,
+              textBody: t.textBody,
+              variables: t.variables,
+              designVersion: EMAIL_DESIGN_VERSION,
+            },
+          },
+        },
+      });
+    }
+  }
+  if (ops.length > 0) {
     try {
-      // eslint-disable-next-line no-await-in-loop
-      await EmailTemplate.updateOne(
-        { slug: t.slug },
-        {
-          $setOnInsert: {
-            ...t,
-            isSystem: true,
-            isActive: true,
-          },
-        },
-        { upsert: true }
-      );
-      // Upgrade built-in designs: only system templates still on an older
-      // designVersion are refreshed. Custom templates (isSystem=false) and
-      // templates already on the current version are never touched.
-      // eslint-disable-next-line no-await-in-loop
-      await EmailTemplate.updateOne(
-        {
-          slug: t.slug,
-          isSystem: true,
-          $or: [{ designVersion: { $lt: EMAIL_DESIGN_VERSION } }, { designVersion: { $exists: false } }],
-        },
-        {
-          $set: {
-            name: t.name,
-            subject: t.subject,
-            htmlBody: t.htmlBody,
-            textBody: t.textBody,
-            variables: t.variables,
-            designVersion: EMAIL_DESIGN_VERSION,
-          },
-        }
-      );
+      await EmailTemplate.bulkWrite(ops, { ordered: false });
     } catch (err) {
+      // Duplicate-key races on upsert are safe to ignore.
       if (err?.code !== 11000) throw err;
     }
   }

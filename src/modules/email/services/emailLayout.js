@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { env } from '../../../config/env.js';
 
 /**
@@ -52,31 +50,20 @@ function preheader(text) {
 }
 
 /**
- * SkillBee logo embedded as a base64 data URI — no hosting/URL/env needed,
- * so it renders even when remote images are blocked-by-default off.
- * (Classic Outlook desktop doesn't support WebP; everywhere else it does.)
+ * SkillBee logo hosted at <BACKEND_PUBLIC_URL>/brand/skillbee-logo.jpg.
+ * Data-URI images are stripped by Gmail and several other clients, so a real
+ * URL is required for the logo to appear in received mail.
+ * EMAIL_LOGO_URL env var overrides the default (e.g. CDN-hosted asset).
  */
-let LOGO_DATA_URI = '';
-try {
-  const buf = readFileSync(
-    path.resolve(process.cwd(), 'public', 'brand', 'skillbee-logo-dark.webp')
-  );
-  LOGO_DATA_URI = `data:image/webp;base64,${buf.toString('base64')}`;
-} catch {
-  LOGO_DATA_URI = '';
-}
+const LOGO_URL =
+  env.EMAIL_LOGO_URL ||
+  `${(env.BACKEND_PUBLIC_URL || 'http://localhost:5000').replace(/\/$/, '')}/brand/skillbee-logo.jpg`;
 
-/** Brand logo — embedded image when available, text wordmark otherwise. */
+/** Brand logo — hosted image when available, text wordmark otherwise. */
 function logo() {
-  if (LOGO_DATA_URI) {
-    return (
-      `<img src="${LOGO_DATA_URI}" width="120" height="34" alt="SkillBee" ` +
-      `style="display:block;height:34px;width:auto;max-width:160px;border:0;outline:none;text-decoration:none;">`
-    );
-  }
   return (
-    `<span style="font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:800;letter-spacing:-0.5px;color:${BRAND.ink};">` +
-    `Skill<span style="color:${BRAND.primary};">Bee</span></span>`
+    `<img src="${LOGO_URL}" width="120" height="34" alt="SkillBee" ` +
+    `style="display:block;height:34px;width:auto;max-width:160px;border:0;outline:none;text-decoration:none;">`
   );
 }
 

@@ -190,6 +190,8 @@ const envSchema = z.object({
   MICROSOFT_SENDER_EMAIL: z.string().optional().default(''),
   /** Display name shown in the From header (falls back to SMTP_FROM_NAME). */
   EMAIL_FROM_NAME: z.string().optional().default(''),
+  /** Absolute URL of the logo image embedded in emails (must be publicly reachable). */
+  EMAIL_LOGO_URL: z.string().optional().default(''),
   /** Process email jobs inline when Redis/BullMQ unavailable (tests/dev) */
   EMAIL_INLINE_WORKER: z
     .string()

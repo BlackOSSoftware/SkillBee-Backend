@@ -1,4 +1,5 @@
 import * as courseSeoService from '../services/courseSeo.service.js';
+import * as serviceSeoService from '../services/serviceSeo.service.js';
 import * as pageSeoService from '../services/pageSeo.service.js';
 import * as redirectService from '../services/redirect.service.js';
 import * as seoSettingsService from '../services/seoSettings.service.js';
@@ -65,6 +66,24 @@ export async function getCourseSeo(req, res, next) {
 export async function patchCourseSeo(req, res, next) {
   try {
     const data = await courseSeoService.updateCourseSeo(req, req.params.id, req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getServiceSeo(req, res, next) {
+  try {
+    const data = await serviceSeoService.getServiceSeo(req.params.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchServiceSeo(req, res, next) {
+  try {
+    const data = await serviceSeoService.updateServiceSeo(req, req.params.id, req.body);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

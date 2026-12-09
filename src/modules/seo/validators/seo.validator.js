@@ -94,6 +94,35 @@ export const courseSeoPatchBody = z
   })
   .strict();
 
+export const serviceSeoPatchBody = z
+  .object({
+    seoTitle: z.string().trim().max(120).optional(),
+    metaTitle: z.string().trim().max(120).optional(),
+    metaDescription: z.string().trim().max(320).optional(),
+    slug: z
+      .string()
+      .trim()
+      .min(2)
+      .max(200)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Invalid slug format')
+      .optional(),
+    canonicalUrl: httpUrl.or(z.literal('')).optional(),
+    robotsIndex: z.boolean().optional(),
+    robotsFollow: z.boolean().optional(),
+    ogTitle: z.string().trim().max(120).optional(),
+    ogDescription: z.string().trim().max(320).optional(),
+    ogImage: httpUrl.or(z.literal('')).optional(),
+    twitterTitle: z.string().trim().max(120).optional(),
+    twitterDescription: z.string().trim().max(320).optional(),
+    twitterImage: httpUrl.or(z.literal('')).optional(),
+    focusKeyword: z.string().trim().max(100).optional(),
+    secondaryKeywords: z.array(z.string().trim().max(100)).max(20).optional(),
+    schemaType: z.string().trim().max(80).optional(),
+    schemaData: z.record(z.unknown()).optional(),
+    imageAlt: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
 export const redirectCreateBody = z
   .object({
     sourcePath: z.string().trim().min(1).max(1000),
@@ -129,3 +158,4 @@ export const resolveQuery = z.object({
 
 export const idParam = z.object({ id: z.string().trim().min(1).max(100) });
 export const courseIdParam = z.object({ id: objectId });
+export const serviceIdParam = z.object({ id: objectId });

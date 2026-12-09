@@ -35,6 +35,16 @@ function clearAuthCookies(req, res) {
 
 export const register = asyncHandler(async (req, res) => {
   const result = await authService.registerUser(req.body);
+
+  // Registration now requires email OTP verification — no session yet.
+  res.status(202).json({
+    success: true,
+    data: result,
+  });
+});
+
+export const verifyEmail = asyncHandler(async (req, res) => {
+  const result = await authService.verifyEmailOtp(req.body);
   setAuthCookies(req, res, result);
 
   res.status(201).json({
@@ -45,6 +55,11 @@ export const register = asyncHandler(async (req, res) => {
       refreshToken: result.refreshToken,
     },
   });
+});
+
+export const resendVerification = asyncHandler(async (req, res) => {
+  const result = await authService.resendVerificationOtp(req.body);
+  res.json({ success: true, data: result });
 });
 
 export const login = asyncHandler(async (req, res) => {

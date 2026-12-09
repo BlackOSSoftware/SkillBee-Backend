@@ -9,12 +9,16 @@ import { getSettingsCached } from './seoSettings.service.js';
 const DEFAULT_PAGES = [
   { pageIdentifier: 'home', pagePath: '/', seoTitle: 'Home' },
   { pageIdentifier: 'courses', pagePath: '/courses', seoTitle: 'Courses' },
+  { pageIdentifier: 'services', pagePath: '/services', seoTitle: 'Services' },
   { pageIdentifier: 'about', pagePath: '/about', seoTitle: 'About' },
   { pageIdentifier: 'contact', pagePath: '/contact', seoTitle: 'Contact' },
   { pageIdentifier: 'pricing', pagePath: '/pricing', seoTitle: 'Pricing' },
   { pageIdentifier: 'blog', pagePath: '/blog', seoTitle: 'Blog' },
   { pageIdentifier: 'login', pagePath: '/login', seoTitle: 'Login', robotsIndex: false },
   { pageIdentifier: 'register', pagePath: '/register', seoTitle: 'Register', robotsIndex: false },
+  { pageIdentifier: 'privacy-policy', pagePath: '/privacy-policy', seoTitle: 'Privacy Policy' },
+  { pageIdentifier: 'refund-and-returns', pagePath: '/refund-and-returns', seoTitle: 'Refund and Returns Policy' },
+  { pageIdentifier: 'terms-and-conditions', pagePath: '/terms-and-conditions', seoTitle: 'Terms & Conditions' },
 ];
 
 function clean(text, max) {

@@ -1,0 +1,8 @@
+{
+  "email": "paypal.e2e.1795780299976@skillbee-test.dev",
+  "password": "TestPass123",
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI2YjA5NmVjY2U0Yjg4OGQ2ZTI5ZDgzYmQiLCJlbWFpbCI6InBheXBhbC5lMmUuMTc5NTc4MDI5OTk3NkBza2lsbGJlZS10ZXN0LmRldiIsInJvbGVJZCI6IjZhZTgzY2MyNTk4YmRlNmJiZTg1NmJlMiIsInJvbGUiOiJzdHVkZW50IiwiaWF0IjoxNzk1NzgwMzAwLCJleHAiOjE3OTU3ODEyMDB9.XOp5YfgY0PbwtjMWO26ToOJic8NgB_Bz7rSHY3YRh-s",
+  "orderId": "6b096ecde4b888d6e29d83d1",
+  "paypalOrderId": "6T037644YX6558010",
+  "orderNumber": "SKB-ORD-2026-000023"
+}

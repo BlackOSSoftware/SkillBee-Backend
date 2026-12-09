@@ -97,7 +97,7 @@ export async function submitApplication(req, input) {
     whatsappNumber: input.whatsappNumber.trim(),
     currentCompany: (input.currentCompany || '').trim(),
     currentCity: input.currentCity.trim(),
-    courseInterested: input.courseInterested,
+    courseInterested: input.courseInterested || undefined,
     liveCourse: course._id,
     referralSource: input.referralSource,
     comment: input.comment || '',

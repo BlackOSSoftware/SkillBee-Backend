@@ -9,7 +9,7 @@ import { brandedEmail, ctaButton, detailTable, muted, p, sitePath } from './emai
  *
  * Only variables from ALLOWED_TEMPLATE_VARS may appear as {{placeholders}}.
  */
-export const EMAIL_DESIGN_VERSION = 1;
+export const EMAIL_DESIGN_VERSION = 3;
 
 const COURSES_URL = sitePath('/courses');
 const HOME_URL = sitePath('/');
@@ -23,6 +23,37 @@ function signOff() {
 }
 
 export const DEFAULT_TEMPLATES = [
+  {
+    slug: 'email_verification',
+    name: 'Email Verification OTP',
+    subject: 'Your SkillBee verification code — {{otp}}',
+    htmlBody: brandedEmail({
+      preheader: 'Your SkillBee verification code is {{otp}} — valid for 10 minutes.',
+      eyebrow: 'Verify your email',
+      heading: 'Confirm your email address',
+      bodyHtml:
+        greeting() +
+        p('Thanks for signing up for SkillBee! Use the 6-digit verification code below to activate your account. It expires in <strong>10 minutes</strong>.') +
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr><td align="center">` +
+        `<div style="display:inline-block;padding:18px 34px;border:1px dashed #c9d4e0;border-radius:12px;background:#f4f8fc;">` +
+        `<span style="font-family:'Courier New',Courier,monospace;font-size:34px;font-weight:800;letter-spacing:10px;color:#0b6391;">{{otp}}</span>` +
+        `</div></td></tr></table>` +
+        // Copy button — onclick works in webmail clients that allow it; the
+        // big code above remains the reliable fallback everywhere else.
+        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 20px;"><tr><td align="center">` +
+        `<a href="#" onclick="try{navigator.clipboard.writeText('{{otp}}');this.innerText='Copied!';}catch(e){}return false;" ` +
+        `style="display:inline-block;padding:10px 22px;border-radius:8px;background:#0b6391;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:700;text-decoration:none;">Copy code</a>` +
+        `</td></tr></table>` +
+        muted('Enter this code on the verification screen to finish creating your account. If you didn\u2019t sign up for SkillBee, you can safely ignore this email.') +
+        detailTable([{ label: 'Account email', value: '{{email}}' }]) +
+        signOff(),
+      footerNote: 'This code is single-use. Never share it with anyone — SkillBee staff will never ask for it.',
+    }),
+    textBody:
+      'Hi {{studentName}},\n\nYour SkillBee verification code is: {{otp}}\n\nEnter this 6-digit code on the verification screen to activate your account. It expires in 10 minutes.\n\nIf you didn\u2019t sign up for SkillBee, ignore this email.\n\n— The SkillBee Team',
+    variables: ['studentName', 'email', 'otp'],
+    designVersion: EMAIL_DESIGN_VERSION,
+  },
   {
     slug: 'welcome',
     name: 'Welcome / Account Created',
