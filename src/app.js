@@ -72,6 +72,7 @@ export function createApp() {
     'http://localhost:3002',
     'https://skill-nee-learner.vercel.app',
     'https://skillbee-controller.vercel.app',
+    "https://skill-nee-website.vercel.app/",
   ];
   app.use(
     cors({
