@@ -66,13 +66,18 @@ export function createApp() {
     })
   );
   // Allowed frontend origins: student app (3000), admin console (3001), instructor console (3002)
+  // env.CLIENT_ORIGINS (comma-separated) is merged in so live domains can be
+  // configured per-environment without code changes.
   const allowedOrigins = [
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'https://skill-nee-learner.vercel.app',
-    'https://skillbee-controller.vercel.app',
-    "https://skill-nee-website.vercel.app/",
+    ...new Set([
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002',
+      'https://skill-nee-learner.vercel.app',
+      'https://skillbee-controller.vercel.app',
+      'https://skill-nee-website.vercel.app',
+      ...(env.CLIENT_ORIGINS || []),
+    ]),
   ];
   app.use(
     cors({
