@@ -45,7 +45,10 @@ export async function verifyRazorpayCallback({
   if (gatewayPayment.order_id && gatewayPayment.order_id !== razorpayOrderId) {
     throw new AppError('Payment does not belong to order', 400, 'PAYMENT_ORDER_MISMATCH');
   }
-  if (Number(gatewayPayment.amount) !== Number(expectedAmountMinor)) {
+  // Razorpay may add a convenience fee on top of the order amount (e.g. UPI).
+  // The customer pays order amount + fee; the merchant still receives the order amount.
+  // Only reject if the payment is LESS than expected — never reject overpayment.
+  if (Number(gatewayPayment.amount) < Number(expectedAmountMinor)) {
     throw new AppError('Payment amount mismatch', 400, 'AMOUNT_MISMATCH');
   }
   if (
@@ -84,7 +87,8 @@ export async function verifyAndCapturePayPal({
   }
 
   const minor = payPalValueToMinor(extracted.amountValue);
-  if (minor != null && Number(minor) !== Number(expectedAmountMinor)) {
+  // Allow overpayment (FX rounding, gateway fees). Only reject underpayment.
+  if (minor != null && Number(minor) < Number(expectedAmountMinor)) {
     throw new AppError('Payment amount mismatch', 400, 'AMOUNT_MISMATCH');
   }
   if (

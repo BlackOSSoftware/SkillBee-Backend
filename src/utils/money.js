@@ -21,6 +21,16 @@ export function percentOfMinor(paise, percent) {
   return Math.round((Number(paise) * p) / 100);
 }
 
+/**
+ * Tax portion embedded in a tax-INCLUSIVE price.
+ * e.g. ₹4,999 @ 18% inclusive → tax = 499900 * 18 / 118 paise.
+ */
+export function inclusiveTaxOfMinor(paise, percent) {
+  const p = Number(percent) || 0;
+  if (p <= 0) return 0;
+  return Math.round((Number(paise) * p) / (100 + p));
+}
+
 export function sumMinor(values) {
   return values.reduce((s, v) => s + (Number(v) || 0), 0);
 }

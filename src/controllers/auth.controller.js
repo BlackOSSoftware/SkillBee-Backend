@@ -1,5 +1,6 @@
 import { security } from '../config/security.js';
 import * as authService from '../services/auth.service.js';
+import * as phoneAuthService from '../services/phoneAuth.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 /**
@@ -59,6 +60,16 @@ export const verifyEmail = asyncHandler(async (req, res) => {
 
 export const resendVerification = asyncHandler(async (req, res) => {
   const result = await authService.resendVerificationOtp(req.body);
+  res.json({ success: true, data: result });
+});
+
+export const sendPhoneOtp = asyncHandler(async (req, res) => {
+  const result = await phoneAuthService.sendPhoneOtp(req.body);
+  res.json({ success: true, data: result });
+});
+
+export const verifyPhoneOtp = asyncHandler(async (req, res) => {
+  const result = await phoneAuthService.verifyPhoneOtp(req.body);
   res.json({ success: true, data: result });
 });
 

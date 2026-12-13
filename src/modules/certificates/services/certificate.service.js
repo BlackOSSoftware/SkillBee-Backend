@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Certificate } from '../../../models/Certificate.js';
 import { Course } from '../../../models/Course.js';
+import { CourseCategory } from '../../../models/CourseCategory.js';
 import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
 import { User } from '../../../models/User.js';
 import { AppError } from '../../../utils/AppError.js';
@@ -27,6 +28,21 @@ function secureVerificationCode() {
 
 function studentDisplayName(user) {
   return [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email;
+}
+
+/** Certificate shows the course category (first assigned), falling back to the course title. */
+async function resolveCourseDisplayName(course) {
+  const firstCategoryId = course.categoryIds?.[0];
+  if (firstCategoryId) {
+    const category = await CourseCategory.findOne({
+      _id: firstCategoryId,
+      deletedAt: null,
+    })
+      .select('name')
+      .lean();
+    if (category?.name) return category.name;
+  }
+  return course.title;
 }
 
 /**
@@ -61,6 +77,7 @@ export async function issueCertificate(req, input) {
   const chosenTemplateId = templateId || course.certificate?.templateId || null;
   const template = await resolveIssuableTemplate(chosenTemplateId);
   const templateSnapshot = template.toSnapshot();
+  const courseDisplayName = await resolveCourseDisplayName(course);
 
   const issueDate = new Date();
   const completionDate = eligibility.completionDate
@@ -77,7 +94,7 @@ export async function issueCertificate(req, input) {
       verificationCode,
       verificationUrl,
       studentName: studentDisplayName(student),
-      courseName: course.title,
+      courseName: courseDisplayName,
       completionDate,
       issueDate,
       templateSnapshot,
@@ -96,7 +113,7 @@ export async function issueCertificate(req, input) {
       certificateTemplateId: template._id,
       templateSnapshot,
       studentNameSnapshot: studentDisplayName(student),
-      courseNameSnapshot: course.title,
+      courseNameSnapshot: courseDisplayName,
       organizationNameSnapshot: templateSnapshot.organizationName || 'SkillBee',
       completionDate,
       issueDate,

@@ -14,6 +14,19 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** Normalize attemptGate: only progress_percentage keeps a percentage. */
+function normalizeAttemptGate(gate) {
+  if (!gate || typeof gate !== 'object') return undefined;
+  const mode = ['anytime', 'progress_percentage', 'course_completion'].includes(gate.mode)
+    ? gate.mode
+    : 'anytime';
+  const progressPercentage =
+    mode === 'progress_percentage' && Number.isInteger(Number(gate.progressPercentage))
+      ? Math.min(100, Math.max(1, Number(gate.progressPercentage)))
+      : null;
+  return { mode, progressPercentage };
+}
+
 export async function listQuizzes(req, query = {}) {
   const filter = { deletedAt: null };
   if (query.courseId) filter.courseId = query.courseId;
@@ -80,10 +93,24 @@ export async function createQuiz(req, input) {
   if (input.negativeMarksPerWrongAnswer != null && input.negativeMarksPerWrongAnswer < 0) {
     throw new AppError('Negative marks cannot be negative', 400, 'INVALID_NEGATIVE');
   }
+  if (
+    input.attemptGate?.mode === 'progress_percentage' &&
+    (!Number.isInteger(Number(input.attemptGate.progressPercentage)) ||
+      Number(input.attemptGate.progressPercentage) < 1 ||
+      Number(input.attemptGate.progressPercentage) > 100)
+  ) {
+    throw new AppError(
+      'attemptGate.progressPercentage (1-100) is required when mode is progress_percentage',
+      400,
+      'INVALID_ATTEMPT_GATE'
+    );
+  }
 
   const slug = await ensureUniqueQuizSlug(Quiz, input.courseId, input.slug || input.title);
+  const { attemptGate, ...rest } = input;
   const quiz = await Quiz.create({
-    ...input,
+    ...rest,
+    attemptGate: normalizeAttemptGate(attemptGate) || { mode: 'anytime', progressPercentage: null },
     slug,
     status: QUIZ_STATUS.DRAFT,
     createdBy: req.user._id,
@@ -156,6 +183,21 @@ export async function updateQuiz(req, id, input) {
   if (input.questionsToSelect !== undefined) quiz.questionsToSelect = input.questionsToSelect;
   if (input.tags !== undefined) quiz.tags = input.tags;
   if (input.availability !== undefined) quiz.availability = input.availability;
+  if (input.attemptGate !== undefined) {
+    if (
+      input.attemptGate?.mode === 'progress_percentage' &&
+      (!Number.isInteger(Number(input.attemptGate.progressPercentage)) ||
+        Number(input.attemptGate.progressPercentage) < 1 ||
+        Number(input.attemptGate.progressPercentage) > 100)
+    ) {
+      throw new AppError(
+        'attemptGate.progressPercentage (1-100) is required when mode is progress_percentage',
+        400,
+        'INVALID_ATTEMPT_GATE'
+      );
+    }
+    quiz.attemptGate = normalizeAttemptGate(input.attemptGate) || { mode: 'anytime', progressPercentage: null };
+  }
 
   quiz.updatedBy = req.user._id;
   quiz.version += 1;

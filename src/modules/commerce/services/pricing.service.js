@@ -2,7 +2,7 @@ import { COURSE_STATUS } from '../../../config/security.js';
 import { Course } from '../../../models/Course.js';
 import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
 import { AppError } from '../../../utils/AppError.js';
-import { percentOfMinor, toMinorUnits } from '../../../utils/money.js';
+import { inclusiveTaxOfMinor, percentOfMinor, toMinorUnits } from '../../../utils/money.js';
 
 /**
  * Resolve authoritative payable major price from DB course document.
@@ -90,9 +90,16 @@ export function buildOrderItemSnapshot(course, now = new Date()) {
   const finalMajor = resolveCoursePriceMajor(course, now);
   const currency = pricing.currency || 'INR';
   const finalPaise = toMinorUnits(finalMajor, currency);
+  const taxCfg = pricing.taxConfiguration || {};
   let taxPaise = 0;
-  if (pricing.taxConfiguration?.taxEnabled && !pricing.taxConfiguration?.taxInclusive) {
-    taxPaise = percentOfMinor(finalPaise, pricing.taxConfiguration.taxPercent || 0);
+  let taxIncludedPaise = 0;
+  if (taxCfg.taxEnabled) {
+    if (taxCfg.taxInclusive) {
+      // Price already includes tax — record the embedded portion for display/invoice only.
+      taxIncludedPaise = inclusiveTaxOfMinor(finalPaise, taxCfg.taxPercent || 0);
+    } else {
+      taxPaise = percentOfMinor(finalPaise, taxCfg.taxPercent || 0);
+    }
   }
   return {
     courseId: course._id,
@@ -106,6 +113,7 @@ export function buildOrderItemSnapshot(course, now = new Date()) {
     currency,
     discountPaise: 0,
     taxPaise,
+    taxIncludedPaise,
     itemTotalPaise: finalPaise + taxPaise,
   };
 }

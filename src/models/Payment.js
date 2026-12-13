@@ -33,6 +33,14 @@ const paymentSchema = new mongoose.Schema(
     providerPaymentId: { type: String, default: null },
     /** Minor units (paise for INR, cents for USD). Named amountPaise for compatibility. */
     amountPaise: { type: Number, required: true, min: 0 },
+    /** Actual amount captured at the gateway (may exceed amountPaise if gateway passes fees to customer). */
+    capturedAmountMinor: { type: Number, default: null, min: 0 },
+    /** Gateway processing fee in minor units, borne by customer (from gateway payload). */
+    gatewayFeeMinor: { type: Number, default: null, min: 0 },
+    /** GST on gateway fee in minor units (from gateway payload). */
+    gatewayFeeGstMinor: { type: Number, default: null, min: 0 },
+    /** True when capturedAmountMinor differs from the expected order amount. */
+    amountDiscrepancy: { type: Boolean, default: false },
     currency: { type: String, default: 'INR' },
     checkoutUrl: { type: String, default: null },
     approveLinks: { type: [String], default: [] },
@@ -73,6 +81,10 @@ paymentSchema.methods.toSafeObject = function toSafeObject() {
     amountPaise: this.amountPaise,
     amountMinor: this.amountPaise,
     amount: Number((this.amountPaise / 100).toFixed(2)),
+    capturedAmountMinor: this.capturedAmountMinor,
+    gatewayFeeMinor: this.gatewayFeeMinor,
+    gatewayFeeGstMinor: this.gatewayFeeGstMinor,
+    amountDiscrepancy: this.amountDiscrepancy,
     currency: this.currency,
     checkoutUrl: this.checkoutUrl || null,
     paymentStatus: this.paymentStatus,

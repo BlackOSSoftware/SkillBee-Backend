@@ -31,6 +31,18 @@ export async function finalizeIfExpired(attempt) {
     attempt.status = 'evaluating';
   }
   await attempt.save();
+
+  if (attempt.passed === true) {
+    try {
+      const { scheduleAutomaticIssuance } = await import(
+        '../../certificates/services/certificate.service.js'
+      );
+      scheduleAutomaticIssuance({ studentId: attempt.studentId, courseId: attempt.courseId });
+    } catch {
+      /* ignore */
+    }
+  }
+
   return attempt;
 }
 

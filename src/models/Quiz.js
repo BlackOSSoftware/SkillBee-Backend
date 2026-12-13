@@ -58,6 +58,15 @@ const quizSchema = new mongoose.Schema(
     questionsToSelect: { type: Number, min: 1, default: null },
     tags: { type: [String], default: [] },
     availability: { type: availabilitySchema, default: () => ({}) },
+    /** When learners may attempt: anytime after enrollment, after X% course progress, or after course completion. */
+    attemptGate: {
+      mode: {
+        type: String,
+        enum: ['anytime', 'progress_percentage', 'course_completion'],
+        default: 'anytime',
+      },
+      progressPercentage: { type: Number, min: 1, max: 100, default: null },
+    },
     status: {
       type: String,
       enum: Object.values(QUIZ_STATUS),
@@ -109,6 +118,7 @@ quizSchema.methods.toSafeObject = function toSafeObject() {
     questionsToSelect: this.questionsToSelect,
     tags: this.tags,
     availability: this.availability,
+    attemptGate: this.attemptGate || { mode: 'anytime', progressPercentage: null },
     status: this.status,
     publishedAt: this.publishedAt,
     version: this.version,

@@ -12,11 +12,15 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-async function getEnrolledCourseIds(studentId) {
+async function getEnrollments(studentId) {
   const enrollments = await CourseEnrollment.find(learningEnrollmentQuery(studentId))
-    .select('courseId')
+    .select('courseId progressPercentage courseCompletionStatus')
     .lean();
-  return enrollments.map((e) => e.courseId);
+  return enrollments;
+}
+
+function enrollmentFor(enrollments, courseId) {
+  return enrollments.find((e) => e.courseId.toString() === String(courseId)) || null;
 }
 
 function summarizeAttempts(attempts) {
@@ -48,8 +52,28 @@ function summarizeAttempts(attempts) {
   };
 }
 
-function canStartQuiz(quiz, summary, now = new Date()) {
+function attemptGateLock(quiz, enrollment) {
+  const gate = quiz.attemptGate;
+  if (!gate || gate.mode === 'anytime' || !enrollment) return null;
+  if (gate.mode === 'progress_percentage') {
+    const required = Number(gate.progressPercentage) || 100;
+    const current = Number(enrollment.progressPercentage) || 0;
+    if (current < required) {
+      return { reason: 'locked_progress', requiredProgressPercentage: required, currentProgressPercentage: current };
+    }
+  } else if (gate.mode === 'course_completion') {
+    const progress = Number(enrollment.progressPercentage) || 0;
+    const done = enrollment.courseCompletionStatus === 'completed' || progress >= 100;
+    if (!done) return { reason: 'locked_completion', requiredProgressPercentage: 100, currentProgressPercentage: progress };
+  }
+  return null;
+}
+
+function canStartQuiz(quiz, summary, enrollment) {
+  const now = new Date();
   if (quiz.status !== QUIZ_STATUS.PUBLISHED) return { canStart: false, reason: 'not_published' };
+  const lock = attemptGateLock(quiz, enrollment);
+  if (lock) return { canStart: false, ...lock };
   if (quiz.availability?.enabled) {
     if (quiz.availability.startsAt && new Date(quiz.availability.startsAt) > now) {
       return { canStart: false, reason: 'not_started' };
@@ -69,8 +93,8 @@ function canStartQuiz(quiz, summary, now = new Date()) {
   return { canStart: true, reason: 'start' };
 }
 
-function toStudentQuiz(quiz, courseTitle, questionCount, summary) {
-  const access = canStartQuiz(quiz, summary);
+function toStudentQuiz(quiz, courseTitle, questionCount, summary, enrollment) {
+  const access = canStartQuiz(quiz, summary, enrollment);
   return {
     id: quiz._id.toString(),
     title: quiz.title,
@@ -92,6 +116,9 @@ function toStudentQuiz(quiz, courseTitle, questionCount, summary) {
     negativeMarkingEnabled: quiz.negativeMarkingEnabled,
     questionCount,
     availability: quiz.availability,
+    attemptGate: quiz.attemptGate || { mode: 'anytime', progressPercentage: null },
+    requiredProgressPercentage: access.requiredProgressPercentage ?? null,
+    currentProgressPercentage: access.currentProgressPercentage ?? null,
     status: quiz.status,
     publishedAt: quiz.publishedAt,
     createdAt: quiz.createdAt,
@@ -105,7 +132,8 @@ export async function listStudentQuizzes(req, query = {}) {
   if (req.user?.status === 'suspended') {
     throw new AppError('Account is suspended', 403, 'ACCOUNT_SUSPENDED');
   }
-  const courseIds = await getEnrolledCourseIds(req.user._id);
+  const enrollments = await getEnrollments(req.user._id);
+  const courseIds = enrollments.map((e) => e.courseId);
   if (!courseIds.length) {
     return { quizzes: [], pagination: buildPagination({ page: 1, limit: query.limit || 20, total: 0 }) };
   }
@@ -164,7 +192,8 @@ export async function listStudentQuizzes(req, query = {}) {
       q,
       courseTitleMap.get(q.courseId.toString()),
       qCountMap.get(key) || 0,
-      summary
+      summary,
+      enrollmentFor(enrollments, q.courseId)
     );
   });
 
@@ -185,8 +214,10 @@ export async function getStudentQuiz(req, id) {
   const { learningEnrollmentQuery: leq } = await import(
     '../../enrollment/services/enrollmentAccess.service.js'
   );
-  const enrolled = await CourseEnrollment.exists(leq(req.user._id, quiz.courseId));
-  if (!enrolled) throw new AppError('Enrollment required', 403, 'NOT_ENROLLED');
+  const enrollment = await CourseEnrollment.findOne(leq(req.user._id, quiz.courseId))
+    .select('courseId progressPercentage courseCompletionStatus')
+    .lean();
+  if (!enrollment) throw new AppError('Enrollment required', 403, 'NOT_ENROLLED');
 
   const [questionCount, attempts, course] = await Promise.all([
     QuizQuestion.countDocuments({ quizId: quiz._id, deletedAt: null, status: 'active' }),
@@ -198,7 +229,7 @@ export async function getStudentQuiz(req, id) {
   ]);
 
   const summary = summarizeAttempts(attempts);
-  const access = canStartQuiz(quiz, summary);
+  const access = canStartQuiz(quiz, summary, enrollment);
 
   const myAttempts = attempts.map((a) => ({
     attemptId: a._id.toString(),

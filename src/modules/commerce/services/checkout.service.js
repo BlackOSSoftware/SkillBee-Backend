@@ -52,6 +52,7 @@ export async function checkout(req, input) {
   const items = courses.map((c) => buildOrderItemSnapshot(c));
   const subtotalPaise = sumMinor(items.map((i) => i.finalPricePaise));
   const taxPaise = sumMinor(items.map((i) => i.taxPaise));
+  const origTaxIncluded = items.map((i) => i.taxIncludedPaise || 0);
   const currency = items[0]?.currency || env.PAYMENT_CURRENCY || 'INR';
 
   const couponResult = await validateAndApplyCoupon({
@@ -109,6 +110,19 @@ export async function checkout(req, input) {
     }
   }
 
+  // Embedded tax in inclusive prices shrinks proportionally with discounts.
+  // Computed once from original values to avoid double-reduction.
+  let taxIncludedPaise = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const orig = origTaxIncluded[i] || 0;
+    const payable = Math.max(0, items[i].finalPricePaise - (items[i].discountPaise || 0));
+    items[i].taxIncludedPaise =
+      orig > 0 && items[i].finalPricePaise > 0
+        ? Math.round((orig * payable) / items[i].finalPricePaise)
+        : orig;
+    taxIncludedPaise += items[i].taxIncludedPaise;
+  }
+
   const discountPaise = couponResult.discountPaise;
   const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise);
 
@@ -136,6 +150,7 @@ export async function checkout(req, input) {
     subtotalPaise,
     discountPaise,
     taxPaise,
+    taxIncludedPaise,
     totalPaise,
     currency,
     orderStatus: 'pending',

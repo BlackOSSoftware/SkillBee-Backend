@@ -250,6 +250,21 @@ export async function verifyRazorpayPayment(req, body) {
     expectedCurrency,
   });
 
+  const capturedMinor =
+    gatewayPayment.amount != null && Number.isFinite(Number(gatewayPayment.amount))
+      ? Math.round(Number(gatewayPayment.amount))
+      : null;
+  const feeMinor =
+    gatewayPayment.fee != null && Number.isFinite(Number(gatewayPayment.fee))
+      ? Math.round(Number(gatewayPayment.fee))
+      : null;
+  const feeGstMinor =
+    gatewayPayment.tax != null && Number.isFinite(Number(gatewayPayment.tax))
+      ? Math.round(Number(gatewayPayment.tax))
+      : null;
+  const amountDiscrepancy =
+    capturedMinor != null && capturedMinor !== Number(expectedMinor);
+
   const payment = await Payment.findOneAndUpdate(
     { orderId: order._id, providerOrderId: razorpay_order_id },
     {
@@ -263,11 +278,36 @@ export async function verifyRazorpayPayment(req, body) {
               ? 'failed'
               : 'authorized',
         paymentMethod: gatewayPayment.method || null,
+        capturedAmountMinor: capturedMinor,
+        gatewayFeeMinor: feeMinor,
+        gatewayFeeGstMinor: feeGstMinor,
+        amountDiscrepancy,
         capturedAt: gatewayPayment.status === 'captured' ? new Date() : undefined,
       },
     },
     { new: true }
   );
+
+  if (amountDiscrepancy) {
+    order.capturedAmountMinor = capturedMinor;
+    order.gatewayFeeMinor = feeMinor;
+    order.gatewayFeeGstMinor = feeGstMinor;
+    order.amountDiscrepancy = true;
+    order.pushHistory({
+      action: 'payment_amount_discrepancy',
+      actorId: req.user._id,
+      source: 'student',
+      reason: `Gateway captured ${capturedMinor} minor units; expected ${expectedMinor}`,
+      meta: {
+        expectedMinor: Number(expectedMinor),
+        capturedMinor,
+        gatewayFeeMinor: feeMinor,
+        gatewayFeeGstMinor: feeGstMinor,
+        providerPaymentId: razorpay_payment_id,
+      },
+    });
+    await order.save();
+  }
 
   if (gatewayPayment.status === 'failed') {
     order.paymentStatus = 'failed';

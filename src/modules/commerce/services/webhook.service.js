@@ -149,9 +149,26 @@ async function handleEvent(eventType, payload, eventDoc) {
 
     const providerPaymentId = paymentEntity?.id || order.gatewayPaymentId;
     const expectedMinor = order.paymentAmountMinor ?? order.totalPaise;
-    if (paymentEntity?.amount && Number(paymentEntity.amount) !== Number(expectedMinor)) {
+    // Razorpay may add a convenience fee on top of the order amount.
+    // Only reject if the payment is LESS than expected — never reject overpayment.
+    if (paymentEntity?.amount && Number(paymentEntity.amount) < Number(expectedMinor)) {
       throw new AppError('Webhook amount mismatch', 400, 'AMOUNT_MISMATCH');
     }
+
+    const capturedMinor =
+      paymentEntity?.amount != null && Number.isFinite(Number(paymentEntity.amount))
+        ? Math.round(Number(paymentEntity.amount))
+        : null;
+    const feeMinor =
+      paymentEntity?.fee != null && Number.isFinite(Number(paymentEntity.fee))
+        ? Math.round(Number(paymentEntity.fee))
+        : null;
+    const feeGstMinor =
+      paymentEntity?.tax != null && Number.isFinite(Number(paymentEntity.tax))
+        ? Math.round(Number(paymentEntity.tax))
+        : null;
+    const amountDiscrepancy =
+      capturedMinor != null && capturedMinor !== Number(expectedMinor);
 
     await Payment.updateOne(
       { orderId: order._id },
@@ -162,9 +179,35 @@ async function handleEvent(eventType, payload, eventDoc) {
           providerOrderId: paymentEntity?.order_id || order.gatewayOrderId,
           webhookVerified: true,
           capturedAt: new Date(),
+          capturedAmountMinor: capturedMinor,
+          gatewayFeeMinor: feeMinor,
+          gatewayFeeGstMinor: feeGstMinor,
+          amountDiscrepancy,
         },
       }
     );
+
+    if (amountDiscrepancy) {
+      order.capturedAmountMinor = capturedMinor;
+      order.gatewayFeeMinor = feeMinor;
+      order.gatewayFeeGstMinor = feeGstMinor;
+      order.amountDiscrepancy = true;
+      order.pushHistory({
+        action: 'payment_amount_discrepancy',
+        source: 'webhook',
+        reason: `Gateway captured ${capturedMinor} minor units; expected ${expectedMinor}`,
+        meta: {
+          expectedMinor: Number(expectedMinor),
+          capturedMinor,
+          gatewayFeeMinor: feeMinor,
+          gatewayFeeGstMinor: feeGstMinor,
+          providerPaymentId,
+          eventType,
+        },
+      });
+      await order.save();
+    }
+
     await completePaidOrder(order._id, { paymentId: providerPaymentId });
     eventDoc.orderId = order._id;
     void orderIdGateway;

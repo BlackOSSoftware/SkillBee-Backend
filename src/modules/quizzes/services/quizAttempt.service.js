@@ -340,6 +340,17 @@ export async function submitQuizAttempt(req, attemptId, payload) {
     }
   }
 
+  if (updated.passed === true) {
+    try {
+      const { scheduleAutomaticIssuance } = await import(
+        '../../certificates/services/certificate.service.js'
+      );
+      scheduleAutomaticIssuance({ studentId: updated.studentId, courseId: updated.courseId });
+    } catch {
+      /* ignore */
+    }
+  }
+
   return serializeAttemptResult(updated, { isAdmin: false });
 }
 
@@ -456,6 +467,18 @@ export async function gradeAttempt(req, attemptId, grades) {
   }
 
   await attempt.save();
+
+  if (attempt.passed === true) {
+    try {
+      const { scheduleAutomaticIssuance } = await import(
+        '../../certificates/services/certificate.service.js'
+      );
+      scheduleAutomaticIssuance({ studentId: attempt.studentId, courseId: attempt.courseId });
+    } catch {
+      /* ignore */
+    }
+  }
+
   return serializeAttemptResult(attempt, { isAdmin: true });
 }
 

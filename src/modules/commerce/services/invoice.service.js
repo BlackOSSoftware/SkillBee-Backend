@@ -40,7 +40,14 @@ export async function generateInvoicePdf(order) {
     doc.moveDown();
     doc.text(`Subtotal: ${fromMinorUnits(order.subtotalPaise, order.currency)} ${order.currency}`);
     doc.text(`Discount: ${fromMinorUnits(order.discountPaise, order.currency)} ${order.currency}`);
-    doc.text(`Tax: ${fromMinorUnits(order.taxPaise, order.currency)} ${order.currency}`);
+    if (order.taxPaise > 0) {
+      doc.text(`Tax: ${fromMinorUnits(order.taxPaise, order.currency)} ${order.currency}`);
+    }
+    if (order.taxIncludedPaise > 0) {
+      doc.text(
+        `GST included in total: ${fromMinorUnits(order.taxIncludedPaise, order.currency)} ${order.currency}`
+      );
+    }
     doc.fontSize(13).text(
       `Total: ${fromMinorUnits(order.totalPaise, order.currency)} ${order.currency}`
     );

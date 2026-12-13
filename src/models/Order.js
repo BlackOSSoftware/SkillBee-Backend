@@ -32,6 +32,8 @@ const orderItemSchema = new mongoose.Schema(
     currency: { type: String, default: 'INR' },
     discountPaise: { type: Number, default: 0, min: 0 },
     taxPaise: { type: Number, default: 0, min: 0 },
+    /** Tax portion embedded in a tax-inclusive price (display/invoice only — not added to total). */
+    taxIncludedPaise: { type: Number, default: 0, min: 0 },
     itemTotalPaise: { type: Number, required: true, min: 0 },
   },
   { _id: false }
@@ -84,6 +86,8 @@ const orderSchema = new mongoose.Schema(
     subtotalPaise: { type: Number, required: true, min: 0 },
     discountPaise: { type: Number, default: 0, min: 0 },
     taxPaise: { type: Number, default: 0, min: 0 },
+    /** Sum of tax embedded in tax-inclusive item prices (informational — already inside subtotal/total). */
+    taxIncludedPaise: { type: Number, default: 0, min: 0 },
     totalPaise: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'INR' },
     orderStatus: {
@@ -108,6 +112,14 @@ const orderSchema = new mongoose.Schema(
     paymentCurrency: { type: String, default: null },
     /** Minor units charged at the gateway. */
     paymentAmountMinor: { type: Number, default: null, min: 0 },
+    /** Actual amount captured at the gateway (may exceed paymentAmountMinor if gateway passes fees to customer). */
+    capturedAmountMinor: { type: Number, default: null, min: 0 },
+    /** Gateway processing fee in minor units, borne by customer. */
+    gatewayFeeMinor: { type: Number, default: null, min: 0 },
+    /** GST on gateway fee in minor units. */
+    gatewayFeeGstMinor: { type: Number, default: null, min: 0 },
+    /** True when capturedAmountMinor differs from the expected payable amount. */
+    amountDiscrepancy: { type: Boolean, default: false },
     fxSnapshot: {
       type: new mongoose.Schema(
         {
@@ -183,12 +195,14 @@ orderSchema.methods.toSafeObject = function toSafeObject({ includeAdmin = false 
       currency: i.currency,
       discountPaise: i.discountPaise,
       taxPaise: i.taxPaise,
+      taxIncludedPaise: i.taxIncludedPaise || 0,
       itemTotalPaise: i.itemTotalPaise,
     })),
     billing: this.billing,
     subtotalPaise: this.subtotalPaise,
     discountPaise: this.discountPaise,
     taxPaise: this.taxPaise,
+    taxIncludedPaise: this.taxIncludedPaise || 0,
     totalPaise: this.totalPaise,
     totalAmount: Number((this.totalPaise / 100).toFixed(2)),
     currency: this.currency,
@@ -197,6 +211,10 @@ orderSchema.methods.toSafeObject = function toSafeObject({ includeAdmin = false 
     paymentGateway: this.paymentGateway,
     paymentCurrency: this.paymentCurrency,
     paymentAmountMinor: this.paymentAmountMinor,
+    capturedAmountMinor: this.capturedAmountMinor,
+    gatewayFeeMinor: this.gatewayFeeMinor,
+    gatewayFeeGstMinor: this.gatewayFeeGstMinor,
+    amountDiscrepancy: this.amountDiscrepancy,
     fxSnapshot: this.fxSnapshot
       ? {
           fromCurrency: this.fxSnapshot.fromCurrency,

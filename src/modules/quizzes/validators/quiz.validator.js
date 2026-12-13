@@ -13,6 +13,13 @@ const availabilitySchema = z
   .strict()
   .optional();
 
+const attemptGateSchema = z
+  .object({
+    mode: z.enum(['anytime', 'progress_percentage', 'course_completion']),
+    progressPercentage: z.number().int().min(1).max(100).nullable().optional(),
+  })
+  .strict();
+
 export const createQuizSchema = z
   .object({
     title: z.string().min(3).max(200),
@@ -40,6 +47,7 @@ export const createQuizSchema = z
     questionsToSelect: z.number().int().min(1).nullable().optional(),
     tags: z.array(z.string().max(50)).max(30).optional(),
     availability: availabilitySchema,
+    attemptGate: attemptGateSchema.optional(),
   })
   .strict();
 

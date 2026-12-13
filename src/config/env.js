@@ -80,6 +80,19 @@ const envSchema = z.object({
   GOOGLE_BUSINESS_ACCOUNT_ID: z.string().optional().default(''),
   GOOGLE_BUSINESS_LOCATION_ID: z.string().optional().default(''),
 
+  // Prime Click WhatsApp OTP (optional — WhatsApp OTP disabled when token unset)
+  PRIMECLICK_BASE_URL: z.string().optional().default('https://msg.primeclick.in'),
+  PRIMECLICK_API_TOKEN: z.string().optional().default(''),
+  PRIMECLICK_API_VERSION: z.string().optional().default('v1.0'),
+  /** phoneNumberId of the registered WhatsApp sender — resolved via Get Channels when empty */
+  PRIMECLICK_PHONE_NUMBER_ID: z.string().optional().default(''),
+  PRIMECLICK_OTP_TEMPLATE_NAME: z.string().optional().default('otp_authentications'),
+  PRIMECLICK_OTP_TEMPLATE_ID: z.string().optional().default(''),
+  PRIMECLICK_WABA_ID: z.string().optional().default(''),
+  PRIMECLICK_OTP_EXPIRY_MINUTES: z.coerce.number().int().positive().default(10),
+  PRIMECLICK_OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  PRIMECLICK_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+
   // Redis cache (optional — APIs work when disabled/unavailable). Opt-in via REDIS_ENABLED=true
   REDIS_ENABLED: z
     .string()

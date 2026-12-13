@@ -136,12 +136,11 @@ export async function getEligibilityDetails(studentId, courseId) {
     );
   }
 
-  // Lesson-linked quizzes must be passed
+  // All published quizzes in the course must be passed
   const linkedQuizzes = await Quiz.find({
     courseId,
     deletedAt: null,
     status: 'published',
-    lessonId: { $ne: null },
   })
     .select('_id title lessonId')
     .lean();

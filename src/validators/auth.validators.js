@@ -35,6 +35,15 @@ export const resendVerificationSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
 });
 
+export const sendPhoneOtpSchema = z.object({
+  phone: z.string().trim().min(10).max(20),
+});
+
+export const verifyPhoneOtpSchema = z.object({
+  phone: z.string().trim().min(10).max(20),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from WhatsApp'),
+});
+
 export const loginSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
   password: z.string().min(1, 'Password is required'),

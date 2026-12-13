@@ -50,11 +50,41 @@ export async function assertStudentCanStartQuiz(req, quizId) {
   const { learningEnrollmentQuery } = await import(
     '../../enrollment/services/enrollmentAccess.service.js'
   );
-  const enrolled = await CourseEnrollment.exists(
+  const enrollment = await CourseEnrollment.findOne(
     learningEnrollmentQuery(req.user._id, course._id)
-  );
-  if (!enrolled && !isPlatformAdmin(req.role)) {
+  )
+    .select('progressPercentage courseCompletionStatus status expiresAt')
+    .lean();
+  if (!enrollment && !isPlatformAdmin(req.role)) {
     throw new AppError('Enrollment required', 403, 'NOT_ENROLLED');
+  }
+
+  // Attempt gate: anytime | after X% course progress | after course completion
+  if (enrollment && !isPlatformAdmin(req.role)) {
+    const gate = quiz.attemptGate;
+    if (gate?.mode === 'progress_percentage') {
+      const required = Number(gate.progressPercentage) || 100;
+      const current = Number(enrollment.progressPercentage) || 0;
+      if (current < required) {
+        throw new AppError(
+          `This quiz unlocks at ${required}% course progress`,
+          403,
+          'QUIZ_LOCKED_PROGRESS',
+          { requiredProgressPercentage: required, currentProgressPercentage: current }
+        );
+      }
+    } else if (gate?.mode === 'course_completion') {
+      const progress = Number(enrollment.progressPercentage) || 0;
+      const done =
+        enrollment.courseCompletionStatus === 'completed' || progress >= 100;
+      if (!done) {
+        throw new AppError(
+          'This quiz unlocks after you complete the course',
+          403,
+          'QUIZ_LOCKED_COMPLETION'
+        );
+      }
+    }
   }
 
   const inProgress = await QuizAttempt.findOne({
