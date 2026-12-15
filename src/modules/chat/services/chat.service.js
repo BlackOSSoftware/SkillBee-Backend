@@ -408,9 +408,9 @@ async function hydrateConversation(conv, viewer) {
       ? conv.unread?.student || 0
       : viewer === 'instructor'
         ? conv.unread?.instructor || 0
-        : conv.kind === CHAT_CONVERSATION_KINDS.STUDENT_SUPPORT
-          ? conv.unread?.support || 0
-          : conv.unread?.instructor || 0;
+        : conv.kind === CHAT_CONVERSATION_KINDS.STUDENT_INSTRUCTOR
+          ? conv.unread?.instructor || 0
+          : conv.unread?.support || 0;
 
   return {
     ...conv.toSafeObject(),

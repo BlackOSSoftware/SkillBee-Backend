@@ -1,0 +1,10 @@
+{
+  "channel": "SMS",
+  "to": ["919301893055"],
+  "from": "SKILLB",
+  "content": {
+    "data": {
+      "text": "OTP is 999999 for Verification - Skillbee"
+    }
+  }
+}

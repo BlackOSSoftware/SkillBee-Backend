@@ -1,6 +1,7 @@
 import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
 import { Course } from '../../../models/Course.js';
 import { Order } from '../../../models/Order.js';
+import { QuizAttempt } from '../../../models/QuizAttempt.js';
 import { consumeCouponUsage } from './coupon.service.js';
 import { allocateInvoiceNumber } from './orderNumber.service.js';
 import { generateInvoicePdf } from './invoice.service.js';
@@ -10,13 +11,31 @@ import { invalidateEnrollmentCaches } from '../../../services/cache/invalidation
 import { recalculateEnrollmentProgress } from '../../enrollment/services/progress.service.js';
 import { clearCartForStudent } from './cart.service.js';
 
+/** Fresh access window for a new enrollment, based on course expiry settings. */
+function computeEnrollmentExpiry(course) {
+  if (course?.expiry?.enabled && course.expiry.durationValue) {
+    const msMap = {
+      minutes: 60 * 1000,
+      hours: 60 * 60 * 1000,
+      days: 24 * 60 * 60 * 1000,
+      weeks: 7 * 24 * 60 * 60 * 1000,
+    };
+    const unit = course.expiry.durationUnit || 'days';
+    const ms = (msMap[unit] || msMap.days) * course.expiry.durationValue;
+    return new Date(Date.now() + ms);
+  }
+  return null;
+}
+
 /**
  * Idempotent enrollment activation for all order items.
+ * Repurchasing an expired/revoked enrollment archives the old record and
+ * starts a fresh enrollment (progress + quiz attempts reset).
  */
 export async function activateEnrollmentsForOrder(order, { actorId = null, source = 'purchase' } = {}) {
   const results = [];
   for (const item of order.items) {
-    const course = await Course.findById(item.courseId).select('pricing enrollment');
+    const course = await Course.findById(item.courseId).select('pricing enrollment expiry');
     if (course?.pricing?.automaticEnrollmentEnabled === false) {
       results.push({ courseId: item.courseId.toString(), skipped: true, reason: 'auto_enrollment_disabled' });
       continue;
@@ -37,41 +56,43 @@ export async function activateEnrollmentsForOrder(order, { actorId = null, sourc
       continue;
     }
 
-    if (!enrollment) {
-      enrollment = new CourseEnrollment({
-        courseId: item.courseId,
-        studentId: order.studentId,
-        status: 'active',
-        enrollmentType: source === 'free' ? 'free' : 'purchase',
-        source: source === 'free' ? 'free' : 'purchase',
-        enrolledAt: new Date(),
-        enrolledBy: actorId,
-      });
+    if (enrollment) {
+      // Repurchase after expiry/revocation → archive old enrollment so the
+      // student starts the course fresh (lesson progress is per-enrollment).
+      const from = enrollment.status;
+      enrollment.deletedAt = new Date();
       enrollment.pushHistory({
-        action: 'created',
-        toStatus: 'active',
+        action: 'status_changed',
+        fromStatus: from,
+        toStatus: from,
         actorId,
-        reason: `Order ${order.orderNumber}`,
+        reason: `Superseded by repurchase — Order ${order.orderNumber}`,
         meta: { orderId: order._id.toString(), orderNumber: order.orderNumber },
       });
-    } else {
-      const from = enrollment.status;
-      enrollment.status = 'active';
-      enrollment.enrollmentType = source === 'free' ? 'free' : 'purchase';
-      enrollment.source = enrollment.enrollmentType;
-      enrollment.enrolledAt = new Date();
-      enrollment.revokedAt = null;
-      enrollment.revokedBy = null;
-      enrollment.revocationReason = null;
-      enrollment.pushHistory({
-        action: 'reactivated',
-        fromStatus: from,
-        toStatus: 'active',
-        actorId,
-        reason: `Order ${order.orderNumber}`,
-        meta: { orderId: order._id.toString() },
-      });
+      await enrollment.save();
+      // Quiz attempts are keyed by student+course (not enrollment) — clear them
+      // so quizzes can be retaken from scratch on the new enrollment.
+      await QuizAttempt.deleteMany({ studentId: order.studentId, courseId: item.courseId });
+      enrollment = null;
     }
+
+    enrollment = new CourseEnrollment({
+      courseId: item.courseId,
+      studentId: order.studentId,
+      status: 'active',
+      enrollmentType: source === 'free' ? 'free' : 'purchase',
+      source: source === 'free' ? 'free' : 'purchase',
+      enrolledAt: new Date(),
+      enrolledBy: actorId,
+      expiresAt: computeEnrollmentExpiry(course),
+    });
+    enrollment.pushHistory({
+      action: 'created',
+      toStatus: 'active',
+      actorId,
+      reason: `Order ${order.orderNumber}`,
+      meta: { orderId: order._id.toString(), orderNumber: order.orderNumber },
+    });
     await enrollment.save();
     try {
       await recalculateEnrollmentProgress(enrollment._id, { actorId });

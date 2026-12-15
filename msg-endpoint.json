@@ -1,0 +1,42 @@
+﻿{
+    "tags":  [
+                 "WhatsApp API"
+             ],
+    "summary":  "Send WhatsApp Message",
+    "description":  "Sends a WhatsApp message using a phone number ID.",
+    "parameters":  [
+                       {
+                           "name":  "version",
+                           "in":  "path",
+                           "required":  true,
+                           "schema":  {
+                                          "pattern":  "^v\\d+\\.\\d+$",
+                                          "type":  "string"
+                                      }
+                       },
+                       {
+                           "name":  "phoneNumberId",
+                           "in":  "path",
+                           "required":  true,
+                           "schema":  {
+                                          "type":  "string"
+                                      }
+                       }
+                   ],
+    "requestBody":  {
+                        "content":  {
+                                        "application/json":  {
+                                                                 "schema":  {
+                                                                                "type":  "object",
+                                                                                "description":  "Raw JSON payload (schema-less)"
+                                                                            }
+                                                             }
+                                    },
+                        "required":  true
+                    },
+    "responses":  {
+                      "200":  {
+                                  "description":  "OK"
+                              }
+                  }
+}
