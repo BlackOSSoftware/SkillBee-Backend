@@ -66,11 +66,13 @@ export async function sendPushToTokens(tokens, { title, body, data = {} }) {
   }
 }
 
-export async function sendPushToUser(userId, payload) {
-  const devices = await DeviceToken.find({
-    userId,
-    isActive: true,
-  })
+export async function sendPushToUser(userId, payload, platforms = null) {
+  const filter = { userId, isActive: true };
+  // platforms: e.g. ['android','ios'] for app-only, ['web'] for web-only, null = all
+  if (Array.isArray(platforms) && platforms.length) {
+    filter.platform = { $in: platforms };
+  }
+  const devices = await DeviceToken.find(filter)
     .select('token')
     .lean();
   const tokens = devices.map((d) => d.token);

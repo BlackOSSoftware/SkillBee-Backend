@@ -114,8 +114,10 @@ export async function assertLessonPublishReady(lesson) {
 
   if (lesson.type === 'live') {
     const live = lesson.content?.liveSession;
-    if (!live?.meetingUrl || !live?.startsAt || !live?.endsAt) {
-      throw new AppError('Live lesson requires meeting URL and schedule', 422, 'PUBLISH_VALIDATION');
+    // Zoom meetings are auto-created before class start — only the schedule
+    // is required at publish time. meetingUrl is set once Zoom creates it.
+    if (!live?.startsAt || !live?.endsAt) {
+      throw new AppError('Live lesson requires schedule (startsAt and endsAt)', 422, 'PUBLISH_VALIDATION');
     }
     if (new Date(live.startsAt) >= new Date(live.endsAt)) {
       throw new AppError('Live session endsAt must be after startsAt', 422, 'PUBLISH_VALIDATION');
@@ -218,6 +220,14 @@ export async function createLesson(req, topicId, input) {
   });
 
   await invalidateCurriculumByCourseId(course._id);
+  if (lesson.type === 'live') {
+    try {
+      const { ensureJobsForLesson } = await import('../../liveMeetings/services/liveMeeting.service.js');
+      await ensureJobsForLesson(lesson);
+    } catch (err) {
+      console.warn('[live-meeting] job sync failed on create', err.message);
+    }
+  }
 
   return {
     message: 'Lesson created successfully',
@@ -270,6 +280,14 @@ export async function updateLesson(req, lessonId, input) {
   lesson.updatedBy = req.user._id;
   await lesson.save();
   await invalidateCurriculumByCourseId(lesson.courseId);
+  if (lesson.type === 'live') {
+    try {
+      const { ensureJobsForLesson } = await import('../../liveMeetings/services/liveMeeting.service.js');
+      await ensureJobsForLesson(lesson);
+    } catch (err) {
+      console.warn('[live-meeting] job sync failed on update', err.message);
+    }
+  }
   return lesson.toAdminObject();
 }
 
@@ -294,6 +312,14 @@ export async function changeLessonStatus(req, lessonId, status) {
   lesson.updatedBy = req.user._id;
   await lesson.save();
   await invalidateCurriculumByCourseId(lesson.courseId);
+  if (lesson.type === 'live') {
+    try {
+      const { ensureJobsForLesson } = await import('../../liveMeetings/services/liveMeeting.service.js');
+      await ensureJobsForLesson(lesson);
+    } catch (err) {
+      console.warn('[live-meeting] job sync failed on status change', err.message);
+    }
+  }
   return lesson.toAdminObject();
 }
 
@@ -309,6 +335,14 @@ export async function deleteLesson(req, lessonId) {
   lesson.updatedBy = req.user._id;
   await lesson.save();
   await invalidateCurriculumByCourseId(lesson.courseId);
+  if (lesson.type === 'live') {
+    try {
+      const { cancelJobsForLesson } = await import('../../liveMeetings/services/liveMeeting.service.js');
+      await cancelJobsForLesson(lesson._id);
+    } catch (err) {
+      console.warn('[live-meeting] job cancel failed on delete', err.message);
+    }
+  }
   return lesson.toAdminObject();
 }
 

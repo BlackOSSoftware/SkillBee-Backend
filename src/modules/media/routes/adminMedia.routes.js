@@ -33,6 +33,7 @@ const refs = requireAnyPermission(PERMISSIONS.MEDIA_REFERENCES_READ, PERMISSIONS
 router.get('/', read, validate(listMediaQuerySchema, 'query'), mediaController.listMedia);
 router.get('/course-videos', read, validate(listCourseVideosQuerySchema, 'query'), mediaController.listCourseVideos);
 router.get('/categories', read, mediaController.getCategories);
+router.get('/images', read, validate(listMediaQuerySchema, 'query'), mediaController.listImages);
 router.get('/storage', storage, mediaController.getStorage);
 
 router.post(

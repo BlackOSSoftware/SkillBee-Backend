@@ -55,6 +55,12 @@ async function bootstrap() {
   } catch (err) {
     console.warn('[enquiry-followup] scheduler skipped:', err.message);
   }
+  try {
+    const { startLiveMeetingScheduler } = await import('./modules/liveMeetings/services/liveMeeting.service.js');
+    startLiveMeetingScheduler();
+  } catch (err) {
+    console.warn('[live-meeting] scheduler skipped:', err.message);
+  }
 
   const app = createApp();
 

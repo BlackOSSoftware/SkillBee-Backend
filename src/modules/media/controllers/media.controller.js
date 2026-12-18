@@ -14,6 +14,15 @@ export const listMedia = asyncHandler(async (req, res) => {
   });
 });
 
+export const listImages = asyncHandler(async (req, res) => {
+  const result = await mediaService.listMedia(req, { ...req.query, mediaType: 'image' });
+  res.json({
+    success: true,
+    data: { media: result.media },
+    pagination: result.pagination,
+  });
+});
+
 export const listCourseVideos = asyncHandler(async (req, res) => {
   const result = await mediaService.listCourseVideos(req, req.query);
   res.json({

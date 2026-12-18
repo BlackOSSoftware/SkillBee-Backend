@@ -60,6 +60,8 @@ const appNotificationSchema = new mongoose.Schema(
     eventKey: { type: String, trim: true, maxlength: 200, default: null },
     /** Bulk notification campaign ID — groups recipient records from one admin action. */
     campaignId: { type: String, trim: true, maxlength: 200, default: null, index: true },
+    /** False for push-only deliveries — record kept for delivery tracking/dedup but hidden from history. */
+    showInHistory: { type: Boolean, default: true, index: true },
     deletedAt: { type: Date, default: null, index: true },
   },
   { timestamps: true, versionKey: false }

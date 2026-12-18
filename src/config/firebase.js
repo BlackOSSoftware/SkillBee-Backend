@@ -79,9 +79,10 @@ export async function getFirebaseMessaging() {
 
   try {
     const admin = await import('firebase-admin');
-    if (!admin.apps.length) {
+    const { getMessaging } = await import('firebase-admin/messaging');
+    if (!admin.getApps().length) {
       app = admin.initializeApp({
-        credential: admin.credential.cert({
+        credential: admin.cert({
           projectId: creds.projectId,
           clientEmail: creds.clientEmail,
           privateKey: creds.privateKey,
@@ -90,7 +91,7 @@ export async function getFirebaseMessaging() {
     } else {
       app = admin.app();
     }
-    messaging = admin.messaging(app);
+    messaging = getMessaging(app);
     initError = null;
     return messaging;
   } catch (err) {

@@ -22,7 +22,9 @@ export const adminNotificationBody = z
     ]),
     recipientIds: z.array(objectId).max(5000).optional(),
     courseId: objectId.optional(),
-    deliveryChannel: z.enum(['in_app', 'push', 'both']).default('both'),
+    deliveryChannel: z
+      .enum(['app', 'web', 'both', 'in_app', 'push', 'push_app', 'push_web', 'both_app', 'both_web'])
+      .default('both'),
     type: z.enum(['custom', 'course_announcement']).optional(),
     category: z.string().trim().max(80).optional(),
   })

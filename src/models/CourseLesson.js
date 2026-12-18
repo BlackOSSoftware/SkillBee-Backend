@@ -37,6 +37,24 @@ const textContentSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const LIVE_MEETING_STATUS = Object.freeze({
+  NONE: 'none',
+  SCHEDULED: 'scheduled',
+  CREATING: 'creating',
+  READY: 'ready',
+  LIVE: 'live',
+  ENDED: 'ended',
+  CANCELLED: 'cancelled',
+  FAILED: 'failed',
+});
+
+const RECORDING_STATUS = Object.freeze({
+  NOT_STARTED: 'not_started',
+  PROCESSING: 'processing',
+  AVAILABLE: 'available',
+  FAILED: 'failed',
+});
+
 const liveSessionSchema = new mongoose.Schema(
   {
     meetingProvider: { type: String, trim: true, default: '' },
@@ -45,6 +63,28 @@ const liveSessionSchema = new mongoose.Schema(
     endsAt: { type: Date },
     timezone: { type: String, trim: true, default: 'Asia/Kolkata' },
     instructions: { type: String, trim: true, default: '' },
+    // ---- Day-wise live class scheduling ----
+    /** Curriculum day number (1-based) for day-wise live courses */
+    dayNumber: { type: Number, min: 1, default: null },
+    /** Scheduled class duration in minutes (used when endsAt is not set) */
+    durationMinutes: { type: Number, min: 5, max: 1440, default: null },
+    /** Per-lesson override for the student join window (minutes before start) */
+    joinWindowMinutes: { type: Number, min: 0, max: 240, default: null },
+    /** Assigned instructor (User) hosting this session — falls back to course instructors */
+    instructorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    // ---- Zoom meeting metadata (host-only fields never leave the backend) ----
+    zoomMeetingId: { type: String, trim: true, default: null },
+    zoomMeetingUuid: { type: String, trim: true, default: null },
+    zoomJoinUrl: { type: String, trim: true, default: null },
+    /** Host start URL — SERVER ONLY, never exposed to students */
+    zoomStartUrl: { type: String, trim: true, default: null },
+    zoomPassword: { type: String, trim: true, default: null },
+    zoomMeetingStatus: { type: String, enum: Object.values(LIVE_MEETING_STATUS), default: LIVE_MEETING_STATUS.NONE },
+    zoomCreatedAt: { type: Date, default: null },
+    zoomStartUrlIssuedAt: { type: Date, default: null },
+    // ---- Recording ----
+    recordingStatus: { type: String, enum: Object.values(RECORDING_STATUS), default: RECORDING_STATUS.NOT_STARTED },
+    recordingAvailableAt: { type: Date, default: null },
   },
   { _id: false }
 );
@@ -170,6 +210,30 @@ courseLessonSchema.methods.toAdminObject = function toAdminObject({ includeStora
   };
 };
 
+/**
+ * Student-safe live session payload. NEVER includes zoomStartUrl, zoomPassword
+ * or any host credential — join authorization goes through the live-session API.
+ */
+function toLearnerLiveSession(live) {
+  if (!live) return null;
+  const obj = typeof live.toObject === 'function' ? live.toObject() : { ...live };
+  return {
+    meetingProvider: obj.meetingProvider || '',
+    meetingUrl: obj.meetingUrl || '',
+    startsAt: obj.startsAt || null,
+    endsAt: obj.endsAt || null,
+    timezone: obj.timezone || 'Asia/Kolkata',
+    instructions: obj.instructions || '',
+    dayNumber: obj.dayNumber ?? null,
+    durationMinutes: obj.durationMinutes ?? null,
+    joinWindowMinutes: obj.joinWindowMinutes ?? null,
+    zoomMeetingStatus: obj.zoomMeetingStatus || 'none',
+    recordingStatus: obj.recordingStatus || 'not_started',
+    recordingAvailableAt: obj.recordingAvailableAt || null,
+    hasZoomMeeting: Boolean(obj.zoomMeetingId),
+  };
+}
+
 courseLessonSchema.methods.toLearnerObject = function toLearnerObject({
   enrolled = false,
   isStaff = false,
@@ -206,9 +270,17 @@ courseLessonSchema.methods.toLearnerObject = function toLearnerObject({
       textContent: this.type === 'text' ? text : undefined,
       liveSession:
         this.type === 'live' && (enrolled || isStaff)
-          ? this.content?.liveSession || null
+          ? toLearnerLiveSession(this.content?.liveSession)
           : this.type === 'live'
-            ? { startsAt: this.content?.liveSession?.startsAt, timezone: this.content?.liveSession?.timezone }
+            ? {
+                startsAt: this.content?.liveSession?.startsAt,
+                endsAt: this.content?.liveSession?.endsAt,
+                timezone: this.content?.liveSession?.timezone,
+                dayNumber: this.content?.liveSession?.dayNumber ?? null,
+                durationMinutes: this.content?.liveSession?.durationMinutes ?? null,
+                zoomMeetingStatus: this.content?.liveSession?.zoomMeetingStatus || 'none',
+                recordingStatus: this.content?.liveSession?.recordingStatus || 'not_started',
+              }
             : undefined,
       video:
         this.type === 'video'
@@ -238,3 +310,4 @@ courseLessonSchema.methods.toPublicObject = function toPublicObject(opts = {}) {
 };
 
 export const CourseLesson = mongoose.model('CourseLesson', courseLessonSchema);
+export { LIVE_MEETING_STATUS, RECORDING_STATUS, toLearnerLiveSession };

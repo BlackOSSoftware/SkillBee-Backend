@@ -41,6 +41,10 @@ import { mountChatRoutes } from './modules/chat/routes/index.js';
 import { mountCompanyStatisticsRoutes } from './modules/companyStatistics/routes/index.js';
 import { mountGoogleReviewsRoutes } from './modules/googleReviews/routes/index.js';
 import { mountServicesRoutes } from './modules/services/routes/index.js';
+import {
+  mountLiveMeetingRoutes,
+  mountZoomWebhookRoute,
+} from './modules/liveMeetings/routes/index.js';
 
 export function createApp() {
   const app = express();
@@ -120,6 +124,8 @@ export function createApp() {
   mountRazorpayWebhookRoute(app, env.API_PREFIX);
   // PayPal webhook verified via PayPal API (JSON body + transmission headers)
   mountPayPalWebhookRoute(app, env.API_PREFIX);
+  // Zoom webhook needs raw body for x-zm-signature HMAC verification
+  mountZoomWebhookRoute(app, env.API_PREFIX);
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
@@ -236,6 +242,7 @@ export function createApp() {
   mountCompanyStatisticsRoutes(app, env.API_PREFIX);
   mountGoogleReviewsRoutes(app, env.API_PREFIX);
   mountServicesRoutes(app, env.API_PREFIX);
+  mountLiveMeetingRoutes(app, env.API_PREFIX);
   // Public brand assets (email logo etc.) — unauthenticated, read-only.
   app.use('/brand', express.static(path.resolve(process.cwd(), 'public', 'brand'), { maxAge: '7d' }));
 

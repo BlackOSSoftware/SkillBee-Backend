@@ -154,6 +154,111 @@ export async function getLearningPlayback(req, lessonId) {
   return getPlaybackAuthorization(req, lessonId);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_SCHEDULE_RANGE_DAYS = 400;
+
+/**
+ * Student calendar feed: live sessions across all courses the student is
+ * actively enrolled in, within [from, to]. Only sanitized fields are returned —
+ * Zoom host URLs/passwords never leave the backend, and joinUrl is only
+ * included inside the authorized join window (same rule as getStudentLiveSession).
+ */
+export async function listLearningSchedule(req, { from, to } = {}) {
+  const now = new Date();
+  const fromDate = from ? new Date(from) : new Date(now.getTime() - 60 * DAY_MS);
+  const toDate = to ? new Date(to) : new Date(now.getTime() + 180 * DAY_MS);
+  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+    throw new AppError('Invalid schedule date range', 400, 'VALIDATION_ERROR');
+  }
+  if (toDate.getTime() - fromDate.getTime() > MAX_SCHEDULE_RANGE_DAYS * DAY_MS) {
+    throw new AppError('Schedule range too large', 400, 'VALIDATION_ERROR');
+  }
+
+  const { learningEnrollmentQuery } = await import(
+    '../../enrollment/services/enrollmentAccess.service.js'
+  );
+  const enrollments = await CourseEnrollment.find(learningEnrollmentQuery(req.user._id))
+    .select('courseId')
+    .lean();
+  const courseIds = [...new Set(enrollments.map((e) => e.courseId.toString()))];
+  if (!courseIds.length) return { sessions: [] };
+
+  const courses = await Course.find({
+    _id: { $in: courseIds },
+    deletedAt: null,
+    status: COURSE_STATUS.PUBLISHED,
+  })
+    .select('title slug')
+    .lean();
+  const courseById = new Map(courses.map((c) => [c._id.toString(), c]));
+  if (!courseById.size) return { sessions: [] };
+
+  const lessons = await CourseLesson.find({
+    courseId: { $in: [...courseById.keys()] },
+    type: 'live',
+    status: 'published',
+    deletedAt: null,
+    'content.liveSession.startsAt': { $gte: fromDate, $lte: toDate },
+  })
+    .select('courseId title content.liveSession sortOrder')
+    .sort({ 'content.liveSession.startsAt': 1 })
+    .lean();
+
+  const { computeJoinState } = await import('../../liveMeetings/services/liveMeeting.service.js');
+  const { LIVE_MEETING_STATUS } = await import('../../../models/CourseLesson.js');
+
+  const sessions = [];
+  for (const lesson of lessons) {
+    const course = courseById.get(lesson.courseId.toString());
+    if (!course) continue;
+    const live = lesson.content?.liveSession;
+    if (!live?.startsAt) continue;
+    const liveObj = typeof live.toObject === 'function' ? live.toObject() : live;
+
+    let { state, joinOpensAt, joinClosesAt } = computeJoinState(liveObj, now);
+
+    // Lessons without a Zoom meeting yet (or manual meetingUrl) have no Zoom
+    // status — derive a time-based state so the calendar still shows them.
+    const zoomStatus = liveObj.zoomMeetingStatus || LIVE_MEETING_STATUS.NONE;
+    if (zoomStatus === LIVE_MEETING_STATUS.NONE && liveObj.startsAt) {
+      const startsAt = new Date(liveObj.startsAt);
+      const endsAt = liveObj.endsAt ? new Date(liveObj.endsAt) : null;
+      const windowMin = liveObj.joinWindowMinutes ?? env.LIVE_MEETING_JOIN_WINDOW_MINUTES;
+      const opensAt = new Date(startsAt.getTime() - windowMin * 60 * 1000);
+      const closesAt = endsAt || new Date(startsAt.getTime() + 4 * 60 * 60 * 1000);
+      joinOpensAt = opensAt;
+      joinClosesAt = closesAt;
+      if (now < opensAt) state = 'scheduled';
+      else if (now <= closesAt) state = 'joinable';
+      else state = 'ended';
+    }
+
+    const joinUrl = liveObj.zoomJoinUrl || liveObj.meetingUrl || null;
+    const canJoin = state === 'joinable' && Boolean(joinUrl);
+
+    sessions.push({
+      id: lesson._id.toString(),
+      courseId: course._id.toString(),
+      courseTitle: course.title,
+      courseSlug: course.slug,
+      title: lesson.title,
+      dayNumber: liveObj.dayNumber ?? null,
+      startsAt: liveObj.startsAt,
+      endsAt: liveObj.endsAt || null,
+      timezone: liveObj.timezone || 'Asia/Kolkata',
+      durationMinutes: liveObj.durationMinutes ?? null,
+      state,
+      joinOpensAt,
+      joinClosesAt,
+      canJoin,
+      joinUrl: canJoin ? joinUrl : null,
+      recordingStatus: liveObj.recordingStatus || 'not_started',
+    });
+  }
+
+  return { sessions };
+}
+
 /**
  * Stream protected uploaded video with HTTP Range support.
  * Requires ?token=playbackToken from /video/playback.

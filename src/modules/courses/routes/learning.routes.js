@@ -30,6 +30,20 @@ router.get(
 router.use(authenticate);
 
 router.get(
+  '/schedule',
+  validateRequest({
+    query: z.object({
+      from: z.coerce.date().optional(),
+      to: z.coerce.date().optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    const data = await learningService.listLearningSchedule(req, req.query);
+    res.json({ success: true, data });
+  })
+);
+
+router.get(
   '/courses/:courseId/curriculum',
   validateRequest({ params: z.object({ courseId: objectId }) }),
   asyncHandler(async (req, res) => {

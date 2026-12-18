@@ -17,6 +17,11 @@ const liveSessionSchema = z
     endsAt: z.coerce.date().optional(),
     timezone: z.string().optional(),
     instructions: z.string().max(2000).optional(),
+    // Day-wise scheduling
+    dayNumber: z.number().int().min(1).max(365).nullable().optional(),
+    durationMinutes: z.number().int().min(5).max(1440).nullable().optional(),
+    joinWindowMinutes: z.number().int().min(0).max(240).nullable().optional(),
+    instructorId: objectId.nullable().optional(),
   })
   .strict();
 

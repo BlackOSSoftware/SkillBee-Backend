@@ -211,6 +211,34 @@ const envSchema = z.object({
     .optional()
     .default('true')
     .transform((v) => v !== 'false' && v !== '0'),
+
+  // Zoom Live Classes (optional — live meeting automation disabled when unset)
+  ZOOM_ENABLED: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
+  ZOOM_ACCOUNT_ID: z.string().optional().default(''),
+  ZOOM_CLIENT_ID: z.string().optional().default(''),
+  ZOOM_CLIENT_SECRET: z.string().optional().default(''),
+  /** Email of the Zoom user that hosts all live classes (Server-to-Server OAuth) */
+  ZOOM_HOST_EMAIL: z.string().optional().default(''),
+  ZOOM_API_BASE_URL: z.string().optional().default('https://api.zoom.us/v2'),
+  ZOOM_TOKEN_URL: z.string().optional().default('https://zoom.us/oauth/token'),
+  /** Secret token configured on the Zoom webhook endpoint (x-zm-signature verification) */
+  ZOOM_WEBHOOK_SECRET_TOKEN: z.string().optional().default(''),
+  /** Minutes before class start when the Zoom meeting is auto-created */
+  LIVE_MEETING_CREATE_BEFORE_MINUTES: z.coerce.number().int().min(0).max(240).default(30),
+  /** Minutes before class start when the reminder notification is sent */
+  LIVE_MEETING_REMINDER_BEFORE_MINUTES: z.coerce.number().int().min(0).max(240).default(10),
+  /** Default window (minutes before start) during which students may join */
+  LIVE_MEETING_JOIN_WINDOW_MINUTES: z.coerce.number().int().min(0).max(240).default(30),
+  LIVE_MEETING_SCHEDULER_ENABLED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v !== 'false' && v !== '0'),
+  LIVE_MEETING_SCHEDULER_INTERVAL_MS: z.coerce.number().int().positive().default(60000),
 });
 
 const parsed = envSchema.safeParse(process.env);

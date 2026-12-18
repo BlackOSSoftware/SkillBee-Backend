@@ -44,6 +44,7 @@ export async function notifyUser({
   eventKey = null,
   campaignId = null,
   channels = { inApp: true, push: true },
+  pushPlatforms = null,
 }) {
   const payload = {
     recipientId,
@@ -57,6 +58,7 @@ export async function notifyUser({
     eventKey: eventKey || null,
     campaignId: campaignId || null,
     deliveryStatus: DELIVERY_STATUS.PENDING,
+    showInHistory: channels.inApp !== false,
   };
 
   let notification;
@@ -80,7 +82,7 @@ export async function notifyUser({
       title: payload.title,
       body: payload.message,
       data: { type, notificationId: notification._id.toString(), ...payload.data },
-    });
+    }, pushPlatforms);
     if (delivery.skipped) {
       notification.deliveryStatus = DELIVERY_STATUS.SKIPPED;
     } else if (delivery.successCount > 0 && delivery.failureCount === 0) {
@@ -105,7 +107,7 @@ export async function notifyUser({
 }
 
 export async function listStudentNotifications(req, query) {
-  const filter = { recipientId: req.user._id, deletedAt: null };
+  const filter = { recipientId: req.user._id, deletedAt: null, showInHistory: { $ne: false } };
   if (query.isRead === true || query.isRead === false) filter.isRead = query.isRead;
   const skip = getSkip(query);
   const [rows, total] = await Promise.all([
@@ -122,6 +124,7 @@ export async function listAdminNotifications(query) {
   const filter = { deletedAt: null };
   if (query.type) filter.type = query.type;
   if (query.recipientId) filter.recipientId = query.recipientId;
+  filter.showInHistory = { $ne: false };
   const skip = getSkip(query);
   const [rows, total] = await Promise.all([
     AppNotification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(query.limit).lean(),
@@ -366,10 +369,24 @@ export async function createAdminNotification(req, input) {
   if (!title || !message) throw new AppError('Title and message required', 400, 'INVALID_INPUT');
 
   const channel = input.deliveryChannel || 'both';
-  const channels = {
-    inApp: channel === 'in_app' || channel === 'both',
-    push: channel === 'push' || channel === 'both',
+  const APP_PLATFORMS = ['android', 'ios'];
+  const WEB_PLATFORMS = ['web'];
+  const channelMap = {
+    // New simple options — in-app history always on, push targets platform
+    app: { inApp: true, push: true, platforms: APP_PLATFORMS },
+    web: { inApp: true, push: true, platforms: WEB_PLATFORMS },
+    both: { inApp: true, push: true, platforms: null },
+    // Legacy values (kept for backward compatibility)
+    in_app: { inApp: true, push: false, platforms: null },
+    push: { inApp: false, push: true, platforms: null },
+    push_app: { inApp: false, push: true, platforms: APP_PLATFORMS },
+    push_web: { inApp: false, push: true, platforms: WEB_PLATFORMS },
+    both_app: { inApp: true, push: true, platforms: APP_PLATFORMS },
+    both_web: { inApp: true, push: true, platforms: WEB_PLATFORMS },
   };
+  const resolved = channelMap[channel] || channelMap.both;
+  const channels = { inApp: resolved.inApp, push: resolved.push };
+  const pushPlatforms = resolved.platforms;
 
   const type = input.type || (input.courseId ? 'course_announcement' : 'custom');
   const campaignId = `custom:${req.user._id}:${Date.now()}`;
@@ -399,6 +416,7 @@ export async function createAdminNotification(req, input) {
       eventKey,
       campaignId,
       channels,
+      pushPlatforms,
     });
     if (result.duplicate) duplicates += 1;
     else created += 1;
