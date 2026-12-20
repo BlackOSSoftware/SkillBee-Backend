@@ -1,13 +1,13 @@
 import { createApp } from './app.js';
-import { connectDatabase } from './config/database.js';
+import { connectDatabase, withDbRetry } from './config/database.js';
 import { env } from './config/env.js';
 import { Permission } from './models/Permission.js';
 import { Role } from './models/Role.js';
 
 async function bootstrap() {
-  await connectDatabase();
-  await Permission.ensureDefaults();
-  await Role.ensureDefaults();
+  await withDbRetry(() => connectDatabase(), { label: 'connect' });
+  await withDbRetry(() => Permission.ensureDefaults(), { label: 'permission defaults' });
+  await withDbRetry(() => Role.ensureDefaults(), { label: 'role defaults' });
 
   if (env.REDIS_ENABLED) {
     const { initRedis } = await import('./config/redis.js');

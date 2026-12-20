@@ -97,6 +97,11 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    /** Last billing details used at checkout — prefills the next checkout. */
+    savedBilling: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     refreshTokens: {
       type: [refreshTokenSchema],
       default: [],

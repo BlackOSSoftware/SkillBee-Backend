@@ -17,6 +17,7 @@ import { allocateOrderNumber } from './orderNumber.service.js';
 import { getCartCourseIds } from './cart.service.js';
 import { fulfillFreeOrder } from './fulfillment.service.js';
 import { eligibleSubtotalPaise } from './discount.engine.js';
+import { saveBillingProfile } from './billingProfile.service.js';
 
 /**
  * Create pending order from courseIds or cart. Prices always from MongoDB.
@@ -141,6 +142,11 @@ export async function checkout(req, input) {
     country: input.billing?.country || 'IN',
     gstin: input.billing?.gstin || '',
   };
+  try {
+    await saveBillingProfile(req, billing);
+  } catch {
+    /* prefill is a convenience — never block checkout on it */
+  }
 
   const order = new Order({
     orderNumber,

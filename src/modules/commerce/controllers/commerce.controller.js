@@ -1,6 +1,7 @@
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import * as cartService from '../services/cart.service.js';
 import * as checkoutService from '../services/checkout.service.js';
+import * as billingProfileService from '../services/billingProfile.service.js';
 import * as orderService from '../services/order.service.js';
 import * as paymentService from '../services/payment.service.js';
 import * as gatewayConfigService from '../services/gatewayConfig.service.js';
@@ -30,6 +31,16 @@ export const clearCart = asyncHandler(async (req, res) => {
 export const checkout = asyncHandler(async (req, res) => {
   const result = await checkoutService.checkout(req, req.body);
   res.status(201).json({ success: true, data: result });
+});
+
+export const getBillingProfile = asyncHandler(async (req, res) => {
+  const billing = await billingProfileService.getBillingProfile(req);
+  res.json({ success: true, data: { billing } });
+});
+
+export const saveBillingProfile = asyncHandler(async (req, res) => {
+  const billing = await billingProfileService.saveBillingProfile(req, req.body);
+  res.json({ success: true, data: { billing } });
 });
 
 export const listMyOrders = asyncHandler(async (req, res) => {

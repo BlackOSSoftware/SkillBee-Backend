@@ -648,7 +648,7 @@ export async function listMyCourses(req, query) {
 
     const rows = await CourseEnrollment.find(filter)
       .sort({ lastAccessedAt: -1, enrolledAt: -1 })
-      .populate('courseId', 'title slug thumbnail status pricing level')
+      .populate('courseId', 'title slug thumbnail status pricing level courseType liveSession')
       .lean();
 
     const courses = [];
@@ -682,6 +682,8 @@ export async function listMyCourses(req, query) {
           status: course.status,
           pricing: course.pricing,
           level: course.level,
+          courseType: course.courseType || null,
+          liveSession: course.courseType === 'LIVE_SESSION' ? course.liveSession || null : null,
         },
       });
     }

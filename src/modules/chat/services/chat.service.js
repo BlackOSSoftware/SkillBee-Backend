@@ -403,14 +403,14 @@ async function hydrateConversation(conv, viewer) {
       ? userDisplay(instructor)
       : SUPPORT_DISPLAY;
 
+  // `support` is the staff (admin) bucket for every conversation kind, so an
+  // admin reading an instructor chat clears their own badge, not the instructor's.
   const unreadForViewer =
     viewer === 'student'
       ? conv.unread?.student || 0
       : viewer === 'instructor'
         ? conv.unread?.instructor || 0
-        : conv.kind === CHAT_CONVERSATION_KINDS.STUDENT_INSTRUCTOR
-          ? conv.unread?.instructor || 0
-          : conv.unread?.support || 0;
+        : conv.unread?.support || 0;
 
   return {
     ...conv.toSafeObject(),
@@ -539,11 +539,13 @@ export async function sendMessage(user, conversationId, { content, clientMessage
 
   // Update conversation preview + unread counters.
   const preview = text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  // Dotted paths — a bare `{ student: 1 }` is stripped by strict mode and never counts.
   const unreadInc = {};
   if (viewer === 'student') {
-    unreadInc[conv.kind === CHAT_CONVERSATION_KINDS.STUDENT_INSTRUCTOR ? 'instructor' : 'support'] = 1;
+    unreadInc['unread.support'] = 1;
+    if (conv.kind === CHAT_CONVERSATION_KINDS.STUDENT_INSTRUCTOR) unreadInc['unread.instructor'] = 1;
   } else {
-    unreadInc.student = 1;
+    unreadInc['unread.student'] = 1;
   }
   const updatedConv = await ChatConversation.findByIdAndUpdate(
     conv._id,
@@ -564,11 +566,9 @@ export async function sendMessage(user, conversationId, { content, clientMessage
   });
   // List-level updates for direct participants.
   emitToUser(conv.studentId.toString(), 'chat:conversation', convPayload);
-  if (conv.instructorId) {
-    emitToUser(conv.instructorId.toString(), 'chat:conversation', convPayload);
-  } else {
-    emitToStaff('chat:conversation', convPayload);
-  }
+  if (conv.instructorId) emitToUser(conv.instructorId.toString(), 'chat:conversation', convPayload);
+  // Admins monitor every conversation, instructor chats included.
+  emitToStaff('chat:conversation', convPayload);
 
   // In-app notification for the direct counterpart (instructor convs only —
   // support convs would spam every admin; socket + unread cover them).
@@ -621,7 +621,7 @@ export async function markConversationRead(user, conversationId) {
   });
   emitToUser(conv.studentId.toString(), 'chat:conversation', convPayload);
   if (conv.instructorId) emitToUser(conv.instructorId.toString(), 'chat:conversation', convPayload);
-  else emitToStaff('chat:conversation', convPayload);
+  emitToStaff('chat:conversation', convPayload);
 
   return { conversation: convPayload };
 }

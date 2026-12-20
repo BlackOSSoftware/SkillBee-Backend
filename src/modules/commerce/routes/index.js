@@ -6,6 +6,7 @@ import { validateRequest } from '../../../middleware/validate.js';
 import * as ctrl from '../controllers/commerce.controller.js';
 import * as couponCtrl from '../controllers/coupon.controller.js';
 import {
+  billingProfileBody,
   capturePayPalBody,
   cartItemBody,
   checkoutBody,
@@ -79,6 +80,12 @@ export function mountCommerceRoutes(app, apiPrefix) {
   studentCheckout.use(authenticate);
   studentCheckout.post('/', validateRequest({ body: checkoutBody }), ctrl.checkout);
   app.use(`${apiPrefix}/student/checkout`, studentCheckout);
+
+  const studentBilling = Router();
+  studentBilling.use(authenticate);
+  studentBilling.get('/', ctrl.getBillingProfile);
+  studentBilling.put('/', validateRequest({ body: billingProfileBody }), ctrl.saveBillingProfile);
+  app.use(`${apiPrefix}/student/billing-profile`, studentBilling);
 
   const studentOrders = Router();
   studentOrders.use(authenticate);

@@ -3,7 +3,7 @@ import { ORDER_STATUSES, PAYMENT_STATUSES } from '../../../models/Order.js';
 
 const objectId = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Invalid ObjectId');
 
-const billing = z
+const billingFields = z
   .object({
     fullName: z.string().trim().max(200).optional(),
     email: z.string().email().optional(),
@@ -16,8 +16,11 @@ const billing = z
     country: z.string().trim().max(100).optional(),
     gstin: z.string().trim().max(30).optional(),
   })
-  .strict()
-  .optional();
+  .strict();
+
+const billing = billingFields.optional();
+
+export const billingProfileBody = billingFields;
 
 export const cartItemBody = z
   .object({

@@ -8,12 +8,23 @@ import * as chatService from '../modules/chat/services/chat.service.js';
 
 /** Same origin allow-list as the Express CORS config in app.js. */
 const SOCKET_ORIGINS = [
-  'http://localhost:3000',
-  'http://localhost:3001',
-  'http://localhost:3002',
-  'https://skill-nee-learner.vercel.app',
-  'https://skillbee-controller.vercel.app',
+  ...new Set([
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'https://skill-nee-learner.vercel.app',
+    'https://skillbee-controller.vercel.app',
+    ...(env.CLIENT_ORIGINS || []),
+  ]),
 ];
+
+function isAllowedOrigin(origin) {
+  // Non-browser clients (Flutter mobile) send no Origin header.
+  if (!origin) return true;
+  if (SOCKET_ORIGINS.includes(origin)) return true;
+  // Dev only: Flutter web runs on an arbitrary localhost port.
+  return env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
 
 const STAFF_ROLES = new Set([ROLE_SLUGS.ADMIN, ROLE_SLUGS.SUPER_ADMIN]);
 const CHAT_ROLES = new Set([ROLE_SLUGS.STUDENT, ROLE_SLUGS.INSTRUCTOR, ROLE_SLUGS.ADMIN, ROLE_SLUGS.SUPER_ADMIN]);
@@ -74,7 +85,7 @@ function parseCookie(header) {
 export function initSocketIO(httpServer) {
   const io = new Server(httpServer, {
     cors: {
-      origin: SOCKET_ORIGINS,
+      origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
       credentials: true,
       methods: ['GET', 'POST'],
     },
