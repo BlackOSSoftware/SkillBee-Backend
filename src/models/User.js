@@ -15,6 +15,15 @@ const refreshTokenSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const loginHistorySchema = new mongoose.Schema(
+  {
+    ip: { type: String, required: true, trim: true, maxlength: 64 },
+    userAgent: { type: String, default: null, trim: true, maxlength: 200 },
+    at: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     firstName: {
@@ -77,6 +86,17 @@ const userSchema = new mongoose.Schema(
     lastLogin: {
       type: Date,
       default: null,
+    },
+    lastLoginIp: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 64,
+      index: true,
+    },
+    loginHistory: {
+      type: [loginHistorySchema],
+      default: [],
     },
     deletedAt: {
       type: Date,
@@ -171,6 +191,8 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     emailVerified: this.emailVerified,
     phoneVerified: this.phoneVerified,
     lastLogin: this.lastLogin,
+    lastLoginIp: this.lastLoginIp || null,
+    loginHistory: Array.isArray(this.loginHistory) ? this.loginHistory : [],
     profile: this.profile || {},
     chatEnabled: this.chatEnabled !== false,
     createdAt: this.createdAt,

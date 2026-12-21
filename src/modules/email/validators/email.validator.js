@@ -40,3 +40,16 @@ export const sendTestEmailBody = z
     to: z.string().trim().email().optional(),
   })
   .strict();
+
+export const sendDirectEmailBody = z
+  .object({
+    to: z.string().trim().email(),
+    recipientName: z.string().trim().max(120).optional(),
+    subject: z.string().trim().min(1).max(200),
+    message: z.string().trim().min(1).max(10000),
+    contextType: z
+      .enum(['enquiry', 'course_application', 'instructor_application', 'general'])
+      .optional(),
+    contextId: z.string().trim().max(100).optional(),
+  })
+  .strict();

@@ -255,7 +255,7 @@ export async function resendVerificationOtp({ email }) {
   return { sent: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000) };
 }
 
-export async function loginUser({ email, password }) {
+export async function loginUser({ email, password, ip = null, userAgent = null }) {
   const user = await findActiveUserByEmail(email);
 
   if (!user || !(await user.comparePassword(password))) {
@@ -271,7 +271,13 @@ export async function loginUser({ email, password }) {
     throw new AppError('User role is invalid or inactive', 403, 'INVALID_ROLE');
   }
 
-  user.lastLogin = new Date();
+  const now = new Date();
+  user.lastLogin = now;
+  if (ip) {
+    user.lastLoginIp = ip;
+    const prev = Array.isArray(user.loginHistory) ? user.loginHistory : [];
+    user.loginHistory = [{ ip, userAgent, at: now }, ...prev].slice(0, 20);
+  }
   const tokens = await issueTokens(user, role);
 
   return {

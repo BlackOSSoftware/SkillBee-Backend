@@ -77,7 +77,15 @@ async function getAccessToken() {
  * Send an email through Microsoft Graph as MICROSOFT_SENDER_EMAIL.
  * @returns {{ sent: true, messageId: string|null }}
  */
-export async function sendGraphMail({ to, subject, html, text }) {
+function toRecipientList(value) {
+  return String(value || '')
+    .split(',')
+    .map((addr) => addr.trim())
+    .filter(Boolean)
+    .map((address) => ({ emailAddress: { address } }));
+}
+
+export async function sendGraphMail({ to, cc, subject, html, text, attachments }) {
   if (!isGraphMailConfigured()) {
     return { sent: false, skipped: true, reason: 'graph_unconfigured' };
   }
@@ -104,11 +112,18 @@ export async function sendGraphMail({ to, subject, html, text }) {
             name: fromName,
           },
         },
-        toRecipients: String(to)
-          .split(',')
-          .map((addr) => addr.trim())
-          .filter(Boolean)
-          .map((address) => ({ emailAddress: { address } })),
+        toRecipients: toRecipientList(to),
+        ...(cc ? { ccRecipients: toRecipientList(cc) } : {}),
+        ...(attachments?.length
+          ? {
+              attachments: attachments.map((a) => ({
+                '@odata.type': '#microsoft.graph.fileAttachment',
+                name: a.filename,
+                contentType: a.contentType || 'application/octet-stream',
+                contentBytes: Buffer.from(a.content).toString('base64'),
+              })),
+            }
+          : {}),
       },
       saveToSentItems: true,
     }),

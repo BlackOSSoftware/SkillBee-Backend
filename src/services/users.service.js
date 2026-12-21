@@ -108,6 +108,7 @@ export async function listUsers(query) {
       { lastName: rx },
       { email: rx },
       { phone: rx },
+      { lastLoginIp: rx },
     ];
   }
 
@@ -117,8 +118,10 @@ export async function listUsers(query) {
     User.countDocuments(filter),
   ]);
 
+  const enriched = await attachIpInsights(users);
+
   return {
-    users: users.map((u) => u.toSafeObject()),
+    users: enriched,
     pagination: {
       page,
       limit,
@@ -126,6 +129,57 @@ export async function listUsers(query) {
       totalPages: Math.ceil(total / limit) || 0,
     },
   };
+}
+
+const MULTI_IP_THRESHOLD = 3;
+
+async function attachIpInsights(userDocs, { maxSharedList = 5 } = {}) {
+  const safeUsers = userDocs.map((u) => u.toSafeObject());
+  const ips = [...new Set(safeUsers.map((u) => u.lastLoginIp).filter(Boolean))];
+
+  /** @type {Map<string, Array<{ id: string, name: string, email: string }>>} */
+  const usersByIp = new Map();
+  if (ips.length > 0) {
+    const peers = await User.find(
+      { deletedAt: null, lastLoginIp: { $in: ips } },
+      { firstName: 1, lastName: 1, email: 1, lastLoginIp: 1 }
+    ).lean();
+
+    for (const p of peers) {
+      if (!p.lastLoginIp) continue;
+      const list = usersByIp.get(p.lastLoginIp) || [];
+      list.push({
+        id: String(p._id),
+        name: [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || p.email,
+        email: p.email,
+      });
+      usersByIp.set(p.lastLoginIp, list);
+    }
+  }
+
+  return safeUsers.map((u) => {
+    const history = Array.isArray(u.loginHistory) ? u.loginHistory : [];
+    const distinctIps = new Set(history.map((h) => h.ip).filter(Boolean));
+    if (u.lastLoginIp) distinctIps.add(u.lastLoginIp);
+
+    const ipPeers = u.lastLoginIp
+      ? (usersByIp.get(u.lastLoginIp) || []).filter((p) => p.id !== u.id)
+      : [];
+
+    const distinctIpCount = distinctIps.size;
+    return {
+      ...u,
+      ipInsights: {
+        lastLoginIp: u.lastLoginIp || null,
+        sharedIpUserCount: ipPeers.length,
+        sharedIpUsers: ipPeers.slice(0, maxSharedList),
+        isSharedIp: ipPeers.length > 0,
+        distinctIpCount,
+        isMultiIp: distinctIpCount >= MULTI_IP_THRESHOLD,
+        recentIps: history.slice(0, 10),
+      },
+    };
+  });
 }
 
 export async function getUserById(id) {
@@ -138,7 +192,8 @@ export async function getUserById(id) {
     throw new AppError('User not found', 404, 'NOT_FOUND');
   }
 
-  return user.toSafeObject();
+  const [enriched] = await attachIpInsights([user], { maxSharedList: 15 });
+  return enriched;
 }
 
 export async function createUser(input) {

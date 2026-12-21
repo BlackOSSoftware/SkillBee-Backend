@@ -34,6 +34,7 @@ import { mountInstructorApplicationRoutes } from './modules/instructorApplicatio
 import { mountNewsletterRoutes } from './modules/newsletter/routes/index.js';
 import { mountReferralRoutes } from './modules/referrals/routes/index.js';
 import { mountFaqRoutes } from './modules/faqs/routes/index.js';
+import { mountQuotationRoutes } from './modules/quotations/routes/index.js';
 import { mountBlogRoutes } from './modules/blogs/routes/index.js';
 import { mountContactRoutes } from './modules/contact/routes/index.js';
 import { mountLiveApplicationRoutes } from './modules/liveApplications/routes/index.js';
@@ -235,6 +236,7 @@ export function createApp() {
   mountNewsletterRoutes(app, env.API_PREFIX);
   mountReferralRoutes(app, env.API_PREFIX);
   mountFaqRoutes(app, env.API_PREFIX);
+  mountQuotationRoutes(app, env.API_PREFIX);
   mountContactRoutes(app, env.API_PREFIX);
   mountLiveApplicationRoutes(app, env.API_PREFIX);
   mountChatRoutes(app, env.API_PREFIX);

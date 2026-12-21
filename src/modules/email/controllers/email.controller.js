@@ -115,3 +115,25 @@ export async function sendTestEmail(req, res, next) {
     next(err);
   }
 }
+
+/** Send a direct custom or template-based email from the admin panel. */
+export async function sendDirectEmail(req, res, next) {
+  try {
+    const { to, recipientName, subject, message, contextType = 'general', contextId } = req.body;
+    const result = await enqueueEmail({
+      to,
+      templateSlug: 'custom_admin',
+      eventType: `admin.direct_email.${contextType}`,
+      eventKey: `admin.direct_email:${contextType}:${contextId || to}:${Date.now()}`,
+      variables: {
+        studentName: recipientName || 'there',
+        email: to,
+        title: subject,
+        message,
+      },
+    });
+    res.status(202).json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+}

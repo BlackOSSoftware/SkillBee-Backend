@@ -1,4 +1,5 @@
 import { security } from '../config/security.js';
+import os from 'os';
 import * as authService from '../services/auth.service.js';
 import * as phoneAuthService from '../services/phoneAuth.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -73,8 +74,71 @@ export const verifyPhoneOtp = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
+function getLocalLanIp() {
+  const nets = os.networkInterfaces();
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const net of entries) {
+      if (net.family === 'IPv4' && !net.internal && net.address) {
+        return net.address;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeIp(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let ip = raw.trim();
+  if (!ip) return null;
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  if (ip === '::1') ip = '127.0.0.1';
+  return ip.slice(0, 64);
+}
+
+function isLoopbackIp(ip) {
+  return !ip || ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
+}
+
+function extractClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  const candidates = [
+    req.headers['cf-connecting-ip'],
+    typeof fwd === 'string' ? fwd.split(',')[0] : Array.isArray(fwd) ? fwd[0] : null,
+    req.headers['x-real-ip'],
+    req.headers['x-client-ip'],
+    req.ip,
+    req.socket?.remoteAddress,
+  ];
+
+  let resolved = null;
+  for (const c of candidates) {
+    const ip = normalizeIp(Array.isArray(c) ? c[0] : c);
+    if (ip) {
+      resolved = ip;
+      if (!isLoopbackIp(ip)) return ip;
+    }
+  }
+
+  // Only when the request arrived over loopback (local dev), prefer an explicit
+  // device IP header (e.g. from the mobile app) or this machine's LAN IPv4 address.
+  if (isLoopbackIp(resolved)) {
+    const deviceIp = normalizeIp(
+      Array.isArray(req.headers['x-device-ip']) ? req.headers['x-device-ip'][0] : req.headers['x-device-ip']
+    );
+    if (deviceIp && !isLoopbackIp(deviceIp)) return deviceIp;
+    const lanIp = getLocalLanIp();
+    if (lanIp) return lanIp;
+  }
+
+  return resolved;
+}
+
 export const login = asyncHandler(async (req, res) => {
-  const result = await authService.loginUser(req.body);
+  const ip = extractClientIp(req);
+  const userAgent =
+    typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 200) : null;
+  const result = await authService.loginUser({ ...req.body, ip, userAgent });
   setAuthCookies(req, res, result);
 
   res.json({

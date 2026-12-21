@@ -8,6 +8,7 @@ import {
   emailLogQuery,
   idParam,
   objectIdParam,
+  sendDirectEmailBody,
   sendTestEmailBody,
   templateStatusBody,
   updateTemplateBody,
@@ -52,6 +53,11 @@ export function mountEmailRoutes(app, apiPrefix) {
     '/test',
     validateRequest({ body: sendTestEmailBody }),
     controller.sendTestEmail
+  );
+  ops.post(
+    '/send',
+    validateRequest({ body: sendDirectEmailBody }),
+    controller.sendDirectEmail
   );
   app.use(`${apiPrefix}/admin/email`, ops);
 }
