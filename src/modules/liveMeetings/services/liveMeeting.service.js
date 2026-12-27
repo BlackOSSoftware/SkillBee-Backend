@@ -159,7 +159,7 @@ export async function loadMeetingRecipients(courseId) {
   const course = await Course.findOne({ _id: courseId, deletedAt: null })
     .select('instructorIds title')
     .lean();
-  if (!course) return { course: null, recipients: [] };
+  if (!course) return { course: null, recipients: [], roles: new Map() };
 
   const enrollments = await CourseEnrollment.find({
     courseId,
@@ -168,11 +168,75 @@ export async function loadMeetingRecipients(courseId) {
   }).select('studentId').lean();
 
   const ids = new Map();
-  for (const e of enrollments) ids.set(e.studentId.toString(), e.studentId);
-  for (const iid of course.instructorIds || []) ids.set(iid.toString(), iid);
-  for (const aid of await loadAdminUserIds()) ids.set(aid.toString(), aid);
+  const roles = new Map();
+  for (const aid of await loadAdminUserIds()) {
+    ids.set(aid.toString(), aid);
+    roles.set(aid.toString(), 'admin');
+  }
+  for (const e of enrollments) {
+    ids.set(e.studentId.toString(), e.studentId);
+    roles.set(e.studentId.toString(), 'student');
+  }
+  for (const iid of course.instructorIds || []) {
+    ids.set(iid.toString(), iid);
+    roles.set(iid.toString(), 'instructor');
+  }
 
-  return { course, recipients: [...ids.values()] };
+  return { course, recipients: [...ids.values()], roles };
+}
+
+const EMAIL_NOTICE_KINDS = new Set([LIVE_JOB_TYPES.NOTIFY_READY, LIVE_JOB_TYPES.NOTIFY_REMINDER]);
+
+async function emailClassNotice({ recipients, roles, copy, courseTitle, when, eventKeyBase }) {
+  const { studentEmailFrontendUrl, instructorEmailFrontendUrl } = await import(
+    '../../../config/emailFrontendUrls.js'
+  );
+  const { enqueueEmail } = await import('../../email/services/emailQueue.service.js');
+  const emailIds = recipients.filter((id) => ['student', 'instructor'].includes(roles.get(id.toString())));
+  if (!emailIds.length) return 0;
+
+  const users = await User.find({ _id: { $in: emailIds }, status: 'active', deletedAt: null })
+    .select('email firstName lastName')
+    .lean();
+  let queued = 0;
+  for (const user of users) {
+    if (!user.email) continue;
+    const role = roles.get(user._id.toString());
+    const actionUrl =
+      role === 'instructor'
+        ? `${instructorEmailFrontendUrl()}/live-sessions`
+        : `${studentEmailFrontendUrl()}/live-classes`;
+    try {
+      const res = await enqueueEmail({
+        to: user.email,
+        templateSlug: 'live_class_reminder',
+        eventType: `live_class.${copy.type}`,
+        eventKey: `${eventKeyBase}:${user._id}:email`,
+        variables: {
+          studentName: [user.firstName, user.lastName].filter(Boolean).join(' ') || 'there',
+          email: user.email,
+          title: copy.title,
+          message: copy.message,
+          courseName: courseTitle,
+          classTime: when,
+          actionUrl,
+        },
+      });
+      if (res.queued) queued++;
+    } catch (err) {
+      console.warn('[live-meeting] email notice failed', user._id, err.message);
+    }
+  }
+  return queued;
+}
+
+function minutesUntil(startsAt) {
+  return Math.max(0, Math.round((new Date(startsAt).getTime() - Date.now()) / MIN));
+}
+
+function startsInLabel(minutes) {
+  if (minutes <= 0) return 'now';
+  return `in ${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
 function formatClassTime(startsAt, timezone) {
@@ -193,23 +257,35 @@ function formatClassTime(startsAt, timezone) {
 async function notifyClassEvent(lesson, kind, extra = {}) {
   const live = liveOf(lesson);
   if (!live?.startsAt) return { sent: 0 };
-  const { course, recipients } = await loadMeetingRecipients(lesson.courseId);
+
+  const startsAtMs = new Date(live.startsAt).getTime();
+  const endsAtMs = live.endsAt ? new Date(live.endsAt).getTime() : startsAtMs + 4 * 60 * MIN;
+  if (EMAIL_NOTICE_KINDS.has(kind) && Date.now() >= endsAtMs) return { skipped: 'class_already_ended' };
+  if (
+    kind === LIVE_JOB_TYPES.NOTIFY_READY &&
+    Date.now() >= startsAtMs - env.LIVE_MEETING_REMINDER_BEFORE_MINUTES * MIN
+  ) {
+    return { skipped: 'covered_by_reminder' };
+  }
+
+  const { course, recipients, roles } = await loadMeetingRecipients(lesson.courseId);
   if (!course || !recipients.length) return { sent: 0 };
 
   const dayLabel = live.dayNumber ? `Day ${live.dayNumber} — ` : '';
   const when = formatClassTime(live.startsAt, live.timezone);
   const courseTitle = course.title || 'your live class';
-  const reminderMinutes = env.LIVE_MEETING_REMINDER_BEFORE_MINUTES;
+  const startsIn = startsInLabel(minutesUntil(live.startsAt));
+  const startsInTitle = startsIn === 'now' ? 'Is Starting Now' : `Starts ${startsIn}`;
 
   const copy = {
     [LIVE_JOB_TYPES.NOTIFY_READY]: {
-      title: 'Your Live Class Meeting Is Ready',
-      message: 'Your live class meeting is ready. Please get prepared and join your scheduled session.',
+      title: `Live Class ${startsInTitle}`,
+      message: `${courseTitle} — ${dayLabel}${when}. Your live class starts ${startsIn}. Please get ready to join.`,
       type: 'live_meeting_ready',
     },
     [LIVE_JOB_TYPES.NOTIFY_REMINDER]: {
-      title: `Your Live Class Starts in ${reminderMinutes} Minutes!`,
-      message: `${courseTitle} — ${dayLabel}${when}. Your scheduled live class will start in ${reminderMinutes} minutes. Please be ready to join.`,
+      title: `Live Class ${startsInTitle}`,
+      message: `${courseTitle} — ${dayLabel}${when}. Your live class starts ${startsIn}. Please be ready to join.`,
       type: 'live_meeting_reminder',
     },
     [LIVE_JOB_TYPES.NOTIFY_STARTED]: {
@@ -242,7 +318,7 @@ async function notifyClassEvent(lesson, kind, extra = {}) {
     try {
       const res = await notifyUser({
         recipientId,
-        recipientRole: 'student',
+        recipientRole: roles.get(recipientId.toString()) || 'student',
         title: copy.title,
         message: copy.message,
         type: copy.type,
@@ -261,7 +337,10 @@ async function notifyClassEvent(lesson, kind, extra = {}) {
       console.warn('[live-meeting] notify failed', lesson._id, recipientId, err.message);
     }
   }
-  return { sent };
+  const emailed = EMAIL_NOTICE_KINDS.has(kind)
+    ? await emailClassNotice({ recipients, roles, copy, courseTitle, when, eventKeyBase })
+    : 0;
+  return { sent, emailed };
 }
 
 function meetingSubject(course, lesson, live) {

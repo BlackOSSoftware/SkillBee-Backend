@@ -190,6 +190,16 @@ export async function resolveOrganizerId() {
   return cachedOrganizerId;
 }
 
+/** Confirms the app token works and the organizer mailbox is reachable. */
+export async function verifyTeamsAccess() {
+  const organizerId = await resolveOrganizerId();
+  const user = await graphRequest(
+    'GET',
+    `/users/${encodeURIComponent(organizerId)}?$select=id,mail,userPrincipalName`
+  );
+  return { organizerFound: Boolean(user?.id), organizerMail: user?.mail || user?.userPrincipalName || null };
+}
+
 function toGraphDateTime(iso, timezone) {
   const date = new Date(iso);
   const tz = timezone || 'Asia/Kolkata';

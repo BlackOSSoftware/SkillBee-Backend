@@ -431,6 +431,30 @@ export const DEFAULT_TEMPLATES = [
     designVersion: EMAIL_DESIGN_VERSION,
   },
   {
+    slug: 'live_class_reminder',
+    name: 'Live Class Reminder',
+    subject: '{{title}}',
+    htmlBody: brandedEmail({
+      preheader: '{{message}}',
+      eyebrow: 'Live class',
+      heading: '{{title}}',
+      bodyHtml:
+        greeting() +
+        p('{{message}}') +
+        detailTable([
+          { label: 'Course', value: '{{courseName}}' },
+          { label: 'Class time', value: '{{classTime}}' },
+        ]) +
+        ctaButton({ label: 'Open live class', url: '{{actionUrl}}' }) +
+        muted('Join from your SkillBee account. The Teams join button appears there when the class opens.') +
+        signOff(),
+    }),
+    textBody:
+      'Hi {{studentName}},\n\n{{message}}\n\nCourse: {{courseName}}\nClass time: {{classTime}}\n\nOpen your live class: {{actionUrl}}\n\n— The SkillBee Team',
+    variables: ['studentName', 'email', 'title', 'message', 'courseName', 'classTime', 'actionUrl'],
+    designVersion: EMAIL_DESIGN_VERSION,
+  },
+  {
     slug: 'contact_enquiry_reply',
     name: 'Contact Enquiry Reply',
     subject: 'Re: {{title}} — {{enquiryNumber}}',

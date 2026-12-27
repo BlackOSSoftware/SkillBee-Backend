@@ -8,6 +8,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "dev:local-testing": "node scripts/start-local-testing.mjs",
+    "live:check": "node src/scripts/checkLiveClassSetup.js",
+    "live:check:local": "node scripts/with-local-testing.mjs src/scripts/checkLiveClassSetup.js",
     "seed:local-live-testing": "node scripts/with-local-testing.mjs src/scripts/seedLocalLiveTesting.js",
     "audit:local-teams": "node scripts/with-local-testing.mjs src/scripts/auditLocalTeamsGraph.js",
     "verify:local-live-testing": "node scripts/with-local-testing.mjs src/scripts/verifyLocalLiveTesting.js",

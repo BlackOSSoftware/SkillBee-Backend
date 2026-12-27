@@ -25,6 +25,8 @@ export const ALLOWED_TEMPLATE_VARS = Object.freeze([
   'newStatus',
   'applicationNumber',
   'otp',
+  'actionUrl',
+  'classTime',
 ]);
 
 /** Variables inserted raw (already sanitized by the caller) — never escaped. */
