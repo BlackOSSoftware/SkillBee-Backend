@@ -22,6 +22,14 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+async function staffLessonObject(lesson, options) {
+  const obj = lesson.toAdminObject(options);
+  const { applyStaffLiveSessionVisibility } = await import(
+    '../../liveMeetings/services/liveMeeting.service.js'
+  );
+  return applyStaffLiveSessionVisibility(obj);
+}
+
 async function getTopicOrThrow(topicId) {
   const topic = await CourseTopic.findOne({ _id: topicId, deletedAt: null });
   if (!topic) throw new AppError('Topic not found', 404, 'TOPIC_NOT_FOUND');
@@ -48,12 +56,34 @@ function buildTextContent(input) {
   return { body: '', format: 'html' };
 }
 
+const LIVE_SCHEDULE_FIELDS = [
+  'startsAt',
+  'endsAt',
+  'timezone',
+  'instructions',
+  'dayNumber',
+  'durationMinutes',
+  'joinWindowMinutes',
+  'instructorId',
+];
+
 function buildLiveSession(input) {
   return (
     input.liveSession ||
     input.content?.liveSession ||
     null
   );
+}
+
+/** Keep provider meeting metadata when the lesson editor saves schedule fields. */
+function mergeLiveSession(existing, input) {
+  const previous = existing?.toObject?.() ? existing.toObject() : existing || {};
+  const incoming = buildLiveSession(input) || {};
+  const next = { ...previous, meetingProvider: 'teams' };
+  for (const key of LIVE_SCHEDULE_FIELDS) {
+    if (incoming[key] !== undefined) next[key] = incoming[key];
+  }
+  return next;
 }
 
 function buildResourceContent(input) {
@@ -114,8 +144,8 @@ export async function assertLessonPublishReady(lesson) {
 
   if (lesson.type === 'live') {
     const live = lesson.content?.liveSession;
-    // Zoom meetings are auto-created before class start — only the schedule
-    // is required at publish time. meetingUrl is set once Zoom creates it.
+    // Teams meetings are auto-created before class start — only the schedule
+    // is required at publish time. The join URL is set once Teams creates the meeting.
     if (!live?.startsAt || !live?.endsAt) {
       throw new AppError('Live lesson requires schedule (startsAt and endsAt)', 422, 'PUBLISH_VALIDATION');
     }
@@ -165,7 +195,7 @@ export async function listLessonsByTopic(req, topicId, query = {}) {
   ]);
 
   return {
-    lessons: rows.map((l) => l.toAdminObject()),
+    lessons: await Promise.all(rows.map((l) => staffLessonObject(l))),
     pagination: buildPagination({ page, limit, total }),
   };
 }
@@ -175,7 +205,7 @@ export async function getLessonById(req, lessonId) {
   if (!lesson) throw new AppError('Lesson not found', 404, 'LESSON_NOT_FOUND');
   const course = await getCourseOrThrow(lesson.courseId);
   assertCanReadCourse(req, course);
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function createLesson(req, topicId, input) {
@@ -205,7 +235,7 @@ export async function createLesson(req, topicId, input) {
     type: input.type,
     content: {
       textContent: buildTextContent(input),
-      liveSession: buildLiveSession(input),
+      liveSession: input.type === 'live' ? mergeLiveSession(null, input) : buildLiveSession(input),
       resourceContent: buildResourceContent(input),
       video: buildExternalVideo(input),
     },
@@ -231,7 +261,7 @@ export async function createLesson(req, topicId, input) {
 
   return {
     message: 'Lesson created successfully',
-    lesson: lesson.toAdminObject(),
+    lesson: await staffLessonObject(lesson),
   };
 }
 
@@ -258,8 +288,10 @@ export async function updateLesson(req, lessonId, input) {
   if (input.textContent || input.content?.textContent !== undefined) {
     nextContent.textContent = buildTextContent(input);
   }
+  const previousStartsAt = lesson.content?.liveSession?.startsAt || null;
+  const previousEndsAt = lesson.content?.liveSession?.endsAt || null;
   if (input.liveSession || input.content?.liveSession !== undefined) {
-    nextContent.liveSession = buildLiveSession(input);
+    nextContent.liveSession = mergeLiveSession(lesson.content?.liveSession, input);
   }
   if (input.resourceContent || input.content?.resourceContent !== undefined) {
     nextContent.resourceContent = buildResourceContent(input);
@@ -282,13 +314,20 @@ export async function updateLesson(req, lessonId, input) {
   await invalidateCurriculumByCourseId(lesson.courseId);
   if (lesson.type === 'live') {
     try {
-      const { ensureJobsForLesson } = await import('../../liveMeetings/services/liveMeeting.service.js');
-      await ensureJobsForLesson(lesson);
+      const liveMeeting = await import('../../liveMeetings/services/liveMeeting.service.js');
+      const nextStartsAt = lesson.content?.liveSession?.startsAt || null;
+      const nextEndsAt = lesson.content?.liveSession?.endsAt || null;
+      const startChanged = previousStartsAt && nextStartsAt && new Date(previousStartsAt).getTime() !== new Date(nextStartsAt).getTime();
+      const endChanged = String(previousEndsAt || '') !== String(nextEndsAt || '');
+      if (lesson.status === 'published' && (startChanged || endChanged)) {
+        await liveMeeting.syncProviderMeetingSchedule(lesson, previousStartsAt);
+      }
+      await liveMeeting.ensureJobsForLesson(lesson);
     } catch (err) {
       console.warn('[live-meeting] job sync failed on update', err.message);
     }
   }
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function changeLessonStatus(req, lessonId, status) {
@@ -320,7 +359,7 @@ export async function changeLessonStatus(req, lessonId, status) {
       console.warn('[live-meeting] job sync failed on status change', err.message);
     }
   }
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function deleteLesson(req, lessonId) {
@@ -328,6 +367,15 @@ export async function deleteLesson(req, lessonId) {
   if (!lesson) throw new AppError('Lesson not found', 404, 'LESSON_NOT_FOUND');
   const course = await getCourseOrThrow(lesson.courseId);
   await assertCanManageCourse(req, course);
+
+  if (lesson.type === 'live') {
+    try {
+      const { cancelProviderMeeting } = await import('../../liveMeetings/services/liveMeeting.service.js');
+      await cancelProviderMeeting(lesson);
+    } catch (err) {
+      console.warn('[live-meeting] provider cancel failed on delete', err.message);
+    }
+  }
 
   // Soft archive — preserve ID for historical progress references
   lesson.deletedAt = new Date();
@@ -343,7 +391,7 @@ export async function deleteLesson(req, lessonId) {
       console.warn('[live-meeting] job cancel failed on delete', err.message);
     }
   }
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function reorderLessons(req, topicId, payload) {
@@ -414,7 +462,7 @@ export async function moveLesson(req, lessonId, { targetTopicId, targetPosition,
   if (position != null) lesson.sortOrder = position;
   lesson.updatedBy = req.user._id;
   await lesson.save();
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function duplicateLesson(req, lessonId) {
@@ -441,7 +489,7 @@ export async function duplicateLesson(req, lessonId) {
     createdBy: req.user._id,
     updatedBy: req.user._id,
   });
-  return copy.toAdminObject();
+  return staffLessonObject(copy);
 }
 
 export async function uploadLessonVideo(req, lessonId, file) {
@@ -483,7 +531,7 @@ export async function uploadLessonVideo(req, lessonId, file) {
     }
   }
 
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function getUploadStatus(req, lessonId) {
@@ -523,7 +571,7 @@ export async function deleteLessonVideo(req, lessonId) {
     if (!stillReferenced) await removeStoredMedia(key);
   }
 
-  return lesson.toAdminObject();
+  return staffLessonObject(lesson);
 }
 
 export async function getPlaybackAuthorization(req, lessonId) {

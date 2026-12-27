@@ -255,7 +255,7 @@ export async function resendVerificationOtp({ email }) {
   return { sent: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000) };
 }
 
-export async function loginUser({ email, password, ip = null, userAgent = null }) {
+export async function loginUser({ email, password, ip = null, userAgent = null, platform = null }) {
   const user = await findActiveUserByEmail(email);
 
   if (!user || !(await user.comparePassword(password))) {
@@ -276,7 +276,7 @@ export async function loginUser({ email, password, ip = null, userAgent = null }
   if (ip) {
     user.lastLoginIp = ip;
     const prev = Array.isArray(user.loginHistory) ? user.loginHistory : [];
-    user.loginHistory = [{ ip, userAgent, at: now }, ...prev].slice(0, 20);
+    user.loginHistory = [{ ip, userAgent, platform, at: now }, ...prev].slice(0, 20);
   }
   const tokens = await issueTokens(user, role);
 
@@ -455,7 +455,9 @@ export async function updateCurrentUser(userId, input = {}) {
 }
 
 export async function requestPasswordReset(email) {
-  const user = await User.findOne(User.notDeletedFilter({ email: email.toLowerCase() }));
+  const user = await User.findOne(User.notDeletedFilter({ email: email.toLowerCase() })).populate(
+    'roleId'
+  );
 
   if (!user) {
     return { message: 'If that email exists, a reset link has been sent' };
@@ -476,9 +478,9 @@ export async function requestPasswordReset(email) {
   });
 
   try {
-    const { env } = await import('../config/env.js');
-    const base = (env.EMAIL_FRONTEND_URL || env.FRONTEND_BASE_URL || '').replace(/\/$/, '');
-    const resetLink = base ? `${base}/reset-password?token=${rawToken}` : '';
+    const { passwordResetUrlForRole } = await import('../config/emailFrontendUrls.js');
+    const role = user.roleId?.slug ? user.roleId : await loadRole(user.roleId);
+    const resetLink = passwordResetUrlForRole(role?.slug, rawToken);
     const { emitAppEventAsync } = await import('./events/eventBus.service.js');
     emitAppEventAsync('password.reset_requested', {
       userId: user._id,

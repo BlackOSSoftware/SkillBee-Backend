@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import sanitizeHtml from 'sanitize-html';
 import { env } from '../../../config/env.js';
+import { studentEmailFrontendUrl } from '../../../config/emailFrontendUrls.js';
 import {
   NEWSLETTER_STATUS,
   NewsletterSubscriber,
@@ -69,7 +70,7 @@ export async function subscribe(email, source = 'website', details = {}) {
     await sub.save();
   }
 
-  const base = (env.EMAIL_FRONTEND_URL || env.FRONTEND_BASE_URL || '').replace(/\/$/, '');
+  const base = studentEmailFrontendUrl();
   const verifyUrl = `${base}/newsletter/verify?token=${rawVerify}&email=${encodeURIComponent(normalized)}`;
 
   await enqueueEmail({
@@ -212,7 +213,7 @@ export async function createAndSendCampaign(req, input) {
         .lean()
         .cursor();
 
-      const base = (env.EMAIL_FRONTEND_URL || env.FRONTEND_BASE_URL || '').replace(/\/$/, '');
+      const base = studentEmailFrontendUrl();
       let queued = 0;
       let sent = 0;
       let failed = 0;

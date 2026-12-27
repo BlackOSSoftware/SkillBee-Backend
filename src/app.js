@@ -44,7 +44,8 @@ import { mountGoogleReviewsRoutes } from './modules/googleReviews/routes/index.j
 import { mountServicesRoutes } from './modules/services/routes/index.js';
 import {
   mountLiveMeetingRoutes,
-  mountZoomWebhookRoute,
+  mountLiveMeetingStreamRoute,
+  mountTeamsWebhookRoute,
 } from './modules/liveMeetings/routes/index.js';
 
 export function createApp() {
@@ -109,6 +110,7 @@ export function createApp() {
         'X-View-Token',
         'X-Playback-Token',
         'X-App-Scope',
+        'X-Client',
         'Range',
         'X-Razorpay-Signature',
         'PayPal-Transmission-Id',
@@ -125,10 +127,8 @@ export function createApp() {
   mountRazorpayWebhookRoute(app, env.API_PREFIX);
   // PayPal webhook verified via PayPal API (JSON body + transmission headers)
   mountPayPalWebhookRoute(app, env.API_PREFIX);
-  // Zoom webhook needs raw body for x-zm-signature HMAC verification
-  mountZoomWebhookRoute(app, env.API_PREFIX);
-
   app.use(express.json({ limit: '1mb' }));
+  mountTeamsWebhookRoute(app, env.API_PREFIX);
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
 
@@ -220,6 +220,9 @@ export function createApp() {
   // playback router (token-authorized stream). learning.routes has a
   // router.use(authenticate) that would otherwise 401 those requests first.
   mountMediaRoutes(app, env.API_PREFIX);
+  // Live recording stream is token-authorized and opened in a new tab, so it
+  // must be mounted before learning.routes authenticate() or the request 401s.
+  mountLiveMeetingStreamRoute(app, env.API_PREFIX);
   mountCourseRoutes(app, env.API_PREFIX);
   mountQuizRoutes(app, env.API_PREFIX);
   mountAssignmentRoutes(app, env.API_PREFIX);

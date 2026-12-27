@@ -18,6 +18,14 @@ export const NOTIFICATION_TYPES = Object.freeze([
   'blog_published',
   'newsletter_subscription',
   'enquiry_follow_up',
+  'live_meeting_ready',
+  'live_meeting_reminder',
+  'live_meeting_started',
+  'live_meeting_completed',
+  'live_meeting_cancelled',
+  'live_meeting_rescheduled',
+  'live_meeting_recording_ready',
+  'live_recording_ready',
 ]);
 
 export const DELIVERY_STATUS = Object.freeze({

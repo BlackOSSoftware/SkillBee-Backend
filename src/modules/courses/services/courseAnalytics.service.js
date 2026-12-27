@@ -44,6 +44,10 @@ export async function getCourseAnalytics(req, courseId) {
       courseStatus: course.status,
       createdAt: course.createdAt,
       publishedAt: course.publishedAt,
+      liveReport:
+        course.courseType === 'LIVE_SESSION'
+          ? await (await import('../../liveMeetings/services/liveMeeting.service.js')).buildCourseLiveReport(courseId)
+          : null,
     };
   });
 }

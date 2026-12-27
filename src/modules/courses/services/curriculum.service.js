@@ -65,8 +65,11 @@ export async function listTopics(req, courseId, query = {}) {
         topicId: topic._id,
         deletedAt: null,
       }).sort({ sortOrder: 1 });
+      const { applyStaffLiveSessionVisibility } = await import(
+        '../../liveMeetings/services/liveMeeting.service.js'
+      );
       obj.lessons = lessons.map((l) =>
-        l.toAdminObject({ includeStorageKey: false })
+        applyStaffLiveSessionVisibility(l.toAdminObject({ includeStorageKey: false }))
       );
     }
     topics.push(obj);

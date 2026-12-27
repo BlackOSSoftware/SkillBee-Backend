@@ -1,21 +1,19 @@
 import { Router } from 'express';
-import express from 'express';
-import { authenticate } from '../../../middleware/authenticate.js';
+import { authenticate, optionalAuthenticate } from '../../../middleware/authenticate.js';
 import { requireAnyPermission } from '../../../middleware/authorize.js';
 import { validateRequest } from '../../../middleware/validate.js';
 import { PERMISSIONS } from '../../../config/security.js';
+import { handleMediaMulterError, mediaBinaryUpload } from '../../media/middleware/upload.middleware.js';
 import * as controller from '../controllers/liveMeeting.controller.js';
 import {
   courseIdParamSchema,
   lessonIdParamSchema,
-  listCourseMeetingsQuerySchema,
   listRecordingsQuerySchema,
   recordingIdParamSchema,
 } from '../validators/liveMeeting.validator.js';
 
 const router = Router();
 
-// authenticate only — per-route permission checks below.
 router.use(authenticate);
 
 const manage = requireAnyPermission(
@@ -32,7 +30,6 @@ const read = requireAnyPermission(
   PERMISSIONS.INSTRUCTOR_CURRICULUM_MANAGE
 );
 
-// ---- Admin / instructor ----
 router.get(
   '/admin/courses/:courseId/live-sessions',
   read,
@@ -82,6 +79,15 @@ router.post(
   controller.syncAttendance
 );
 
+router.post(
+  '/admin/lessons/:lessonId/recording/upload',
+  manage,
+  mediaBinaryUpload.single('file'),
+  handleMediaMulterError,
+  validateRequest({ params: lessonIdParamSchema }),
+  controller.uploadRecording
+);
+
 router.get(
   '/admin/live-recordings',
   read,
@@ -96,9 +102,9 @@ router.get(
   controller.getRecordingPlayback
 );
 
-router.get('/admin/zoom/status', read, controller.zoomStatus);
+router.get('/admin/teams/status', read, controller.teamsStatus);
+router.get('/admin/zoom/status', read, controller.teamsStatus);
 
-// ---- Student (learning) ----
 const student = Router();
 student.use(authenticate);
 student.get(
@@ -112,20 +118,22 @@ student.get(
   controller.getRecordingPlayback
 );
 
+export function mountLiveMeetingStreamRoute(app, apiPrefix) {
+  app.get(
+    `${apiPrefix}/learning/live-recordings/:recordingId/stream`,
+    optionalAuthenticate,
+    validateRequest({ params: recordingIdParamSchema }),
+    controller.streamRecording
+  );
+}
+
 export function mountLiveMeetingRoutes(app, apiPrefix) {
   app.use(`${apiPrefix}/learning`, student);
   app.use(`${apiPrefix}`, router);
 }
 
-/** Call BEFORE express.json() — Zoom signs the raw body. */
-export function mountZoomWebhookRoute(app, apiPrefix) {
-  app.post(
-    `${apiPrefix}/webhooks/zoom`,
-    express.raw({ type: '*/*' }),
-    (req, _res, next) => {
-      req.rawBody = req.body;
-      next();
-    },
-    controller.zoomWebhook
-  );
+/** Graph subscription validation may arrive before the JSON parser. */
+export function mountTeamsWebhookRoute(app, apiPrefix) {
+  app.post(`${apiPrefix}/webhooks/teams`, controller.teamsWebhook);
+  app.get(`${apiPrefix}/webhooks/teams`, controller.teamsWebhook);
 }

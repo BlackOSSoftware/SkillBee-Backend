@@ -72,7 +72,19 @@ const liveSessionSchema = new mongoose.Schema(
     joinWindowMinutes: { type: Number, min: 0, max: 240, default: null },
     /** Assigned instructor (User) hosting this session — falls back to course instructors */
     instructorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    // ---- Zoom meeting metadata (host-only fields never leave the backend) ----
+    // ---- Provider-neutral meeting fields (Teams is the active provider) ----
+    meetingId: { type: String, trim: true, default: null },
+    meetingJoinUrl: { type: String, trim: true, default: null },
+    /** Organizer join URL — staff only, never sent to students */
+    hostMeetingUrl: { type: String, trim: true, default: null },
+    meetingStatus: { type: String, enum: Object.values(LIVE_MEETING_STATUS), default: LIVE_MEETING_STATUS.NONE },
+    meetingCreatedAt: { type: Date, default: null },
+    meetingStartedAt: { type: Date, default: null },
+    meetingEndedAt: { type: Date, default: null },
+    teamsOrganizerId: { type: String, trim: true, default: null },
+    teamsEventId: { type: String, trim: true, default: null },
+    teamsRecordingPolicyNote: { type: String, trim: true, default: null },
+    // ---- Legacy Zoom fields retained for historical records only ----
     zoomMeetingId: { type: String, trim: true, default: null },
     zoomMeetingUuid: { type: String, trim: true, default: null },
     zoomJoinUrl: { type: String, trim: true, default: null },
@@ -211,15 +223,15 @@ courseLessonSchema.methods.toAdminObject = function toAdminObject({ includeStora
 };
 
 /**
- * Student-safe live session payload. NEVER includes zoomStartUrl, zoomPassword
- * or any host credential — join authorization goes through the live-session API.
+ * Student-safe live session payload. NEVER includes host URLs, passwords,
+ * or a raw join URL — join authorization goes through the live-session API.
  */
 function toLearnerLiveSession(live) {
   if (!live) return null;
   const obj = typeof live.toObject === 'function' ? live.toObject() : { ...live };
+  const status = obj.meetingStatus || obj.zoomMeetingStatus || 'none';
   return {
-    meetingProvider: obj.meetingProvider || '',
-    meetingUrl: obj.meetingUrl || '',
+    meetingProvider: obj.meetingProvider || 'teams',
     startsAt: obj.startsAt || null,
     endsAt: obj.endsAt || null,
     timezone: obj.timezone || 'Asia/Kolkata',
@@ -227,10 +239,12 @@ function toLearnerLiveSession(live) {
     dayNumber: obj.dayNumber ?? null,
     durationMinutes: obj.durationMinutes ?? null,
     joinWindowMinutes: obj.joinWindowMinutes ?? null,
-    zoomMeetingStatus: obj.zoomMeetingStatus || 'none',
+    meetingStatus: status,
+    zoomMeetingStatus: status,
     recordingStatus: obj.recordingStatus || 'not_started',
     recordingAvailableAt: obj.recordingAvailableAt || null,
-    hasZoomMeeting: Boolean(obj.zoomMeetingId),
+    hasMeeting: Boolean(obj.meetingId || obj.meetingJoinUrl),
+    hasZoomMeeting: Boolean(obj.meetingId || obj.meetingJoinUrl),
   };
 }
 
@@ -278,7 +292,8 @@ courseLessonSchema.methods.toLearnerObject = function toLearnerObject({
                 timezone: this.content?.liveSession?.timezone,
                 dayNumber: this.content?.liveSession?.dayNumber ?? null,
                 durationMinutes: this.content?.liveSession?.durationMinutes ?? null,
-                zoomMeetingStatus: this.content?.liveSession?.zoomMeetingStatus || 'none',
+                meetingStatus: this.content?.liveSession?.meetingStatus || this.content?.liveSession?.zoomMeetingStatus || 'none',
+                zoomMeetingStatus: this.content?.liveSession?.meetingStatus || this.content?.liveSession?.zoomMeetingStatus || 'none',
                 recordingStatus: this.content?.liveSession?.recordingStatus || 'not_started',
               }
             : undefined,

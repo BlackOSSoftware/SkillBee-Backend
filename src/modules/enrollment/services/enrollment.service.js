@@ -517,6 +517,13 @@ export async function updateEnrollment(req, id, input) {
     courseId: enrollment.courseId.toString(),
     enrollmentId: enrollment._id.toString(),
   });
+  if (from !== 'active' && enrollment.status === 'active') {
+    const [student, course] = await Promise.all([
+      User.findById(enrollment.studentId).select('email firstName lastName'),
+      Course.findById(enrollment.courseId).select('title'),
+    ]);
+    if (student && course) emitEnrollmentEvent(student, course, enrollment._id);
+  }
   return enrollment.toSafeObject();
 }
 

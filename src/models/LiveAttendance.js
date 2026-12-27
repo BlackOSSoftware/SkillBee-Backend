@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
 
 /**
- * Zoom-sourced attendance records. One row per join session.
- * studentId is null for external/guest participants reported by Zoom.
+ * Live class attendance records. One row per join session.
+ * studentId is null for external/guest participants that do not match an enrolled student.
  */
 export const ATTENDANCE_STATUS = Object.freeze({
   JOINED: 'joined',
@@ -24,6 +24,8 @@ const liveAttendanceSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    provider: { type: String, trim: true, default: 'teams' },
+    meetingId: { type: String, trim: true, default: '', index: true },
     zoomMeetingId: { type: String, trim: true, default: '', index: true },
     zoomMeetingUuid: { type: String, trim: true, default: '' },
     /** SkillBee user when the participant email matches a student account. */
@@ -33,7 +35,7 @@ const liveAttendanceSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
-    /** Zoom-reported participant identity (email/name) for guests. */
+    /** Provider-reported participant identity (email/name) for guests. */
     participantEmail: { type: String, trim: true, lowercase: true, default: '' },
     participantName: { type: String, trim: true, default: '' },
     joinTime: { type: Date, default: null },

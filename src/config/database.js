@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { env } from './env.js';
+import { assertLocalTestingDatabase } from './localTestingGuard.js';
 
 let listenersAttached = false;
 
@@ -11,6 +12,7 @@ function attachConnectionLogging() {
 }
 
 export async function connectDatabase(uri = env.MONGODB_URI) {
+  assertLocalTestingDatabase(uri);
   mongoose.set('strictQuery', true);
   attachConnectionLogging();
 

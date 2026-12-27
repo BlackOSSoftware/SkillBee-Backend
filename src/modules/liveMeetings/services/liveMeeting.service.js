@@ -1,12 +1,18 @@
 import { env } from '../../../config/env.js';
-import { COURSE_STATUS } from '../../../config/security.js';
 import { AppError } from '../../../utils/AppError.js';
 import { Course } from '../../../models/Course.js';
 import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
 import { CourseLesson, LIVE_MEETING_STATUS, RECORDING_STATUS } from '../../../models/CourseLesson.js';
 import { LiveMeetingJob, LIVE_JOB_TYPES, LIVE_JOB_STATUS } from '../../../models/LiveMeetingJob.js';
 import { notifyUser } from '../../notifications/services/notification.service.js';
-import { isZoomConfigured, createMeeting, getMeeting, updateMeeting, deleteMeeting } from './zoom.service.js';
+import {
+  isTeamsConfigured,
+  createMeeting,
+  updateMeeting,
+  deleteMeeting,
+  getMeeting,
+  resolveOnlineMeetingId,
+} from './teams.service.js';
 import { Role } from '../../../models/Role.js';
 import { User } from '../../../models/User.js';
 import { ROLE_SLUGS } from '../../../config/security.js';
@@ -30,22 +36,35 @@ function liveOf(lesson) {
   return live ? (typeof live.toObject === 'function' ? live.toObject() : live) : null;
 }
 
+export function meetingStatusOf(live) {
+  return live?.meetingStatus || live?.zoomMeetingStatus || LIVE_MEETING_STATUS.NONE;
+}
+
+export function authorizedJoinUrl(live) {
+  if (!live) return null;
+  if (live.meetingProvider && live.meetingProvider !== 'teams' && !live.meetingId && !live.meetingJoinUrl) {
+    return null;
+  }
+  return live.meetingJoinUrl || (live.meetingProvider === 'teams' ? live.meetingUrl : null) || null;
+}
+
+function setMeetingStatus(lesson, status) {
+  lesson.content.liveSession.meetingStatus = status;
+  lesson.content.liveSession.zoomMeetingStatus = status;
+}
+
 // ---------------------------------------------------------------------------
 // Job scheduling — DB-backed, idempotent via dedupeKey
 // ---------------------------------------------------------------------------
 
-/**
- * Rebuild scheduler jobs for a live lesson based on its current schedule.
- * Safe to call on every lesson save — dedupeKey prevents duplicates and
- * stale pending jobs are cancelled when the schedule changes.
- */
 export async function ensureJobsForLesson(lesson) {
   if (!isLiveLesson(lesson)) return { scheduled: 0 };
   const live = liveOf(lesson);
-  if (!live?.startsAt) {
+
+  if (lesson.status !== 'published' || !live?.startsAt || meetingStatusOf(live) === LIVE_MEETING_STATUS.CANCELLED) {
     await LiveMeetingJob.updateMany(
       { lessonId: lesson._id, status: LIVE_JOB_STATUS.PENDING },
-      { $set: { status: LIVE_JOB_STATUS.CANCELLED, lastError: 'schedule_removed' } }
+      { $set: { status: LIVE_JOB_STATUS.CANCELLED, lastError: lesson.status !== 'published' ? 'lesson_not_published' : 'schedule_removed' } }
     );
     return { scheduled: 0 };
   }
@@ -63,7 +82,6 @@ export async function ensureJobsForLesson(lesson) {
     { type: LIVE_JOB_TYPES.SYNC_RECORDING, scheduledFor: endsAt ? new Date(endsAt.getTime() + 15 * MIN) : new Date(startsAt.getTime() + 90 * MIN) },
   ];
 
-  // Cancel pending jobs whose schedule no longer matches
   const keepKeys = desired.map((d) => `${lesson._id}:${d.type}`);
   await LiveMeetingJob.updateMany(
     {
@@ -75,13 +93,28 @@ export async function ensureJobsForLesson(lesson) {
   );
 
   let scheduled = 0;
+  const scheduleChanged = live.meetingCreatedAt && live.startsAt && lesson._scheduleChanged;
   for (const d of desired) {
     const dedupeKey = `${lesson._id}:${d.type}`;
     const existing = await LiveMeetingJob.findOne({ dedupeKey });
     if (existing) {
-      if (existing.status === LIVE_JOB_STATUS.PENDING && existing.scheduledFor.getTime() !== d.scheduledFor.getTime()) {
+      const timeChanged = existing.scheduledFor.getTime() !== d.scheduledFor.getTime();
+      if (existing.status === LIVE_JOB_STATUS.PENDING && timeChanged) {
         existing.scheduledFor = d.scheduledFor;
         existing.courseId = lesson.courseId;
+        await existing.save();
+        scheduled++;
+      } else if (
+        timeChanged &&
+        [LIVE_JOB_STATUS.COMPLETED, LIVE_JOB_STATUS.FAILED, LIVE_JOB_STATUS.CANCELLED].includes(existing.status) &&
+        d.scheduledFor.getTime() > Date.now() - MIN
+      ) {
+        existing.status = LIVE_JOB_STATUS.PENDING;
+        existing.scheduledFor = d.scheduledFor;
+        existing.attempts = 0;
+        existing.lastError = null;
+        existing.processedAt = null;
+        existing.payload = { startsAt: startsAt.toISOString() };
         await existing.save();
         scheduled++;
       }
@@ -97,20 +130,16 @@ export async function ensureJobsForLesson(lesson) {
     });
     scheduled++;
   }
+  void scheduleChanged;
   return { scheduled };
 }
 
-/** Cancel all pending jobs for a lesson (meeting cancelled / lesson deleted). */
 export async function cancelJobsForLesson(lessonId) {
   await LiveMeetingJob.updateMany(
     { lessonId, status: { $in: [LIVE_JOB_STATUS.PENDING, LIVE_JOB_STATUS.PROCESSING] } },
     { $set: { status: LIVE_JOB_STATUS.CANCELLED, lastError: 'meeting_cancelled' } }
   );
 }
-
-// ---------------------------------------------------------------------------
-// Recipients
-// ---------------------------------------------------------------------------
 
 async function loadAdminUserIds() {
   const roles = await Role.find({
@@ -126,7 +155,6 @@ async function loadAdminUserIds() {
   return users.map((u) => u._id);
 }
 
-/** Active enrolled students + course instructors + admins. */
 export async function loadMeetingRecipients(courseId) {
   const course = await Course.findOne({ _id: courseId, deletedAt: null })
     .select('instructorIds title')
@@ -135,7 +163,7 @@ export async function loadMeetingRecipients(courseId) {
 
   const enrollments = await CourseEnrollment.find({
     courseId,
-    status: 'active',
+    status: { $in: ['active', 'completed'] },
     deletedAt: null,
   }).select('studentId').lean();
 
@@ -162,7 +190,7 @@ function formatClassTime(startsAt, timezone) {
   }
 }
 
-async function notifyClassEvent(lesson, kind) {
+async function notifyClassEvent(lesson, kind, extra = {}) {
   const live = liveOf(lesson);
   if (!live?.startsAt) return { sent: 0 };
   const { course, recipients } = await loadMeetingRecipients(lesson.courseId);
@@ -171,16 +199,17 @@ async function notifyClassEvent(lesson, kind) {
   const dayLabel = live.dayNumber ? `Day ${live.dayNumber} — ` : '';
   const when = formatClassTime(live.startsAt, live.timezone);
   const courseTitle = course.title || 'your live class';
+  const reminderMinutes = env.LIVE_MEETING_REMINDER_BEFORE_MINUTES;
 
   const copy = {
     [LIVE_JOB_TYPES.NOTIFY_READY]: {
       title: 'Your Live Class Meeting Is Ready',
-      message: `Your live class meeting is ready. Please get prepared and join your scheduled session.`,
+      message: 'Your live class meeting is ready. Please get prepared and join your scheduled session.',
       type: 'live_meeting_ready',
     },
     [LIVE_JOB_TYPES.NOTIFY_REMINDER]: {
-      title: 'Your Live Class Starts in 10 Minutes!',
-      message: `${courseTitle} — ${dayLabel}${when}. Your scheduled live class will start in 10 minutes. Please be ready to join.`,
+      title: `Your Live Class Starts in ${reminderMinutes} Minutes!`,
+      message: `${courseTitle} — ${dayLabel}${when}. Your scheduled live class will start in ${reminderMinutes} minutes. Please be ready to join.`,
       type: 'live_meeting_reminder',
     },
     [LIVE_JOB_TYPES.NOTIFY_STARTED]: {
@@ -193,14 +222,24 @@ async function notifyClassEvent(lesson, kind) {
       message: `${courseTitle} — ${dayLabel}session has ended. The recording will be available soon.`,
       type: 'live_meeting_completed',
     },
+    notify_rescheduled: {
+      title: 'Live Class Rescheduled',
+      message: `${courseTitle} — ${dayLabel}has been rescheduled to ${when}.`,
+      type: 'live_meeting_rescheduled',
+    },
+    notify_cancelled: {
+      title: 'Live Class Cancelled',
+      message: `${courseTitle} — ${dayLabel}has been cancelled.`,
+      type: 'live_meeting_cancelled',
+    },
   }[kind];
   if (!copy) return { sent: 0 };
 
-  const eventKeyBase = `live-meeting:${lesson._id}:${kind}`;
+  const stamp = extra.eventStamp || new Date(live.startsAt).toISOString();
+  const eventKeyBase = `live-meeting:${lesson._id}:${kind}:${stamp}`;
   let sent = 0;
   for (const recipientId of recipients) {
     try {
-      // eslint-disable-next-line no-await-in-loop
       const res = await notifyUser({
         recipientId,
         recipientRole: 'student',
@@ -211,7 +250,6 @@ async function notifyClassEvent(lesson, kind) {
         data: {
           lessonId: lesson._id.toString(),
           courseId: lesson.courseId.toString(),
-          courseSlug: undefined,
           startsAt: live.startsAt,
           timezone: live.timezone,
           dayNumber: live.dayNumber ?? null,
@@ -226,54 +264,129 @@ async function notifyClassEvent(lesson, kind) {
   return { sent };
 }
 
-// ---------------------------------------------------------------------------
-// Job processors
-// ---------------------------------------------------------------------------
+function meetingSubject(course, lesson, live) {
+  const dayLabel = live.dayNumber ? ` — Day ${live.dayNumber}` : '';
+  return `${course?.title || 'Live Class'}${dayLabel}: ${lesson.title}`.slice(0, 200);
+}
 
 async function processCreateMeeting(job) {
   const lesson = await CourseLesson.findOne({ _id: job.lessonId, deletedAt: null });
   if (!lesson || !isLiveLesson(lesson)) return { skipped: 'lesson_missing' };
+  if (lesson.status !== 'published') return { skipped: 'lesson_not_published' };
   const live = liveOf(lesson);
   if (!live?.startsAt) return { skipped: 'no_schedule' };
-
-  // Already created — idempotent
-  if (live.zoomMeetingId && live.zoomMeetingStatus !== LIVE_MEETING_STATUS.CANCELLED) {
-    return { skipped: 'already_created', meetingId: live.zoomMeetingId };
-  }
-  if (!isZoomConfigured()) {
-    // Leave pending so it retries once Zoom is configured; don't mark failed forever.
-    throw new AppError('Zoom not configured', 503, 'ZOOM_NOT_CONFIGURED');
+  if (live.endsAt && new Date(live.endsAt).getTime() <= Date.now()) {
+    return { skipped: 'class_already_ended' };
   }
 
-  lesson.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.CREATING;
-  await lesson.save();
+  if ((live.meetingId || live.teamsEventId) && meetingStatusOf(live) !== LIVE_MEETING_STATUS.CANCELLED) {
+    return { skipped: 'already_created', meetingId: live.meetingId || live.teamsEventId };
+  }
+  if (!isTeamsConfigured()) {
+    throw new AppError('Microsoft Teams is not configured', 503, 'TEAMS_NOT_CONFIGURED');
+  }
+
+  const claimed = await CourseLesson.findOneAndUpdate(
+    {
+      _id: lesson._id,
+      deletedAt: null,
+      $or: [
+        { 'content.liveSession.meetingStatus': { $nin: [LIVE_MEETING_STATUS.CREATING, LIVE_MEETING_STATUS.READY, LIVE_MEETING_STATUS.LIVE] } },
+        {
+          'content.liveSession.meetingStatus': LIVE_MEETING_STATUS.CREATING,
+          'content.liveSession.meetingId': null,
+          'content.liveSession.teamsEventId': null,
+        },
+      ],
+    },
+    { $set: { 'content.liveSession.meetingStatus': LIVE_MEETING_STATUS.CREATING, 'content.liveSession.zoomMeetingStatus': LIVE_MEETING_STATUS.CREATING } },
+    { new: true }
+  );
+  if (!claimed) {
+    const fresh = await CourseLesson.findById(lesson._id);
+    const current = liveOf(fresh);
+    if (current?.meetingId || current?.teamsEventId) {
+      return { skipped: 'already_created', meetingId: current.meetingId || current.teamsEventId };
+    }
+    throw new AppError('Meeting creation already in progress', 409, 'MEETING_CREATING');
+  }
 
   const course = await Course.findOne({ _id: lesson.courseId, deletedAt: null }).select('title').lean();
-  const dayLabel = live.dayNumber ? ` — Day ${live.dayNumber}` : '';
-  const durationMin =
-    live.durationMinutes ||
-    (live.endsAt ? Math.round((new Date(live.endsAt) - new Date(live.startsAt)) / MIN) : 60);
+  const endIso = live.endsAt
+    ? new Date(live.endsAt).toISOString()
+    : new Date(new Date(live.startsAt).getTime() + (live.durationMinutes || 60) * MIN).toISOString();
 
-  const meeting = await createMeeting({
-    topic: `${course?.title || 'Live Class'}${dayLabel}: ${lesson.title}`.slice(0, 200),
-    startTimeIso: new Date(live.startsAt).toISOString(),
-    durationMinutes: durationMin,
+  try {
+    const meeting = await createMeeting({
+      subject: meetingSubject(course, lesson, live),
+      startIso: new Date(live.startsAt).toISOString(),
+      endIso,
+      timezone: live.timezone || 'Asia/Kolkata',
+      bodyText: live.instructions || lesson.description?.replace(/<[^>]+>/g, '').slice(0, 500) || '',
+    });
+
+    claimed.content.liveSession.meetingProvider = 'teams';
+    claimed.content.liveSession.meetingId = meeting.meetingId;
+    claimed.content.liveSession.teamsEventId = meeting.eventId;
+    claimed.content.liveSession.teamsOrganizerId = meeting.organizerId;
+    claimed.content.liveSession.meetingJoinUrl = meeting.joinUrl;
+    claimed.content.liveSession.meetingUrl = meeting.joinUrl;
+    claimed.content.liveSession.hostMeetingUrl = meeting.joinUrl;
+    claimed.content.liveSession.meetingStatus = LIVE_MEETING_STATUS.READY;
+    claimed.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.READY;
+    claimed.content.liveSession.meetingCreatedAt = new Date();
+    claimed.content.liveSession.teamsRecordingPolicyNote = meeting.recordingPolicyNote || null;
+    await claimed.save();
+    return { meetingId: meeting.meetingId || meeting.eventId };
+  } catch (err) {
+    claimed.content.liveSession.meetingStatus = LIVE_MEETING_STATUS.FAILED;
+    claimed.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.FAILED;
+    await claimed.save();
+    throw err;
+  }
+}
+
+export async function syncProviderMeetingSchedule(lesson, previousStartsAt) {
+  const live = liveOf(lesson);
+  if (!live?.teamsEventId && !live?.meetingId) return { skipped: 'no_meeting' };
+  if (!isTeamsConfigured()) return { skipped: 'teams_not_configured' };
+  const course = await Course.findOne({ _id: lesson.courseId, deletedAt: null }).select('title').lean();
+  const endIso = live.endsAt
+    ? new Date(live.endsAt).toISOString()
+    : new Date(new Date(live.startsAt).getTime() + (live.durationMinutes || 60) * MIN).toISOString();
+  await updateMeeting({
+    organizerId: live.teamsOrganizerId,
+    eventId: live.teamsEventId,
+    meetingId: live.meetingId,
+    subject: meetingSubject(course, lesson, live),
+    startIso: new Date(live.startsAt).toISOString(),
+    endIso,
     timezone: live.timezone || 'Asia/Kolkata',
-    agenda: live.instructions || lesson.description?.replace(/<[^>]+>/g, '').slice(0, 500) || '',
+    bodyText: live.instructions || '',
   });
+  if (previousStartsAt && new Date(previousStartsAt).getTime() !== new Date(live.startsAt).getTime()) {
+    await notifyClassEvent(lesson, 'notify_rescheduled', { eventStamp: new Date(live.startsAt).toISOString() });
+  }
+  return { updated: true };
+}
 
-  lesson.content.liveSession.zoomMeetingId = meeting.meetingId;
-  lesson.content.liveSession.zoomMeetingUuid = meeting.meetingUuid;
-  lesson.content.liveSession.zoomJoinUrl = meeting.joinUrl;
-  lesson.content.liveSession.zoomStartUrl = meeting.startUrl;
-  lesson.content.liveSession.zoomPassword = meeting.password;
-  lesson.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.READY;
-  lesson.content.liveSession.zoomCreatedAt = new Date();
-  lesson.content.liveSession.meetingProvider = 'zoom';
-  lesson.content.liveSession.meetingUrl = meeting.joinUrl;
+export async function cancelProviderMeeting(lesson) {
+  const live = liveOf(lesson);
+  if ((live?.teamsEventId || live?.meetingId) && isTeamsConfigured()) {
+    await deleteMeeting({
+      organizerId: live.teamsOrganizerId,
+      eventId: live.teamsEventId,
+      meetingId: live.meetingId,
+    });
+  }
+  lesson.content.liveSession.meetingStatus = LIVE_MEETING_STATUS.CANCELLED;
+  lesson.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.CANCELLED;
+  lesson.content.liveSession.meetingJoinUrl = null;
+  lesson.content.liveSession.meetingUrl = '';
+  lesson.content.liveSession.hostMeetingUrl = null;
   await lesson.save();
-
-  return { meetingId: meeting.meetingId };
+  await cancelJobsForLesson(lesson._id);
+  await notifyClassEvent(lesson, 'notify_cancelled', { eventStamp: new Date().toISOString() });
 }
 
 async function processJob(job) {
@@ -286,14 +399,26 @@ async function processJob(job) {
     case LIVE_JOB_TYPES.NOTIFY_STARTED:
     case LIVE_JOB_TYPES.NOTIFY_COMPLETED: {
       if (!lesson) return { skipped: 'lesson_missing' };
+      if (lesson.status !== 'published') return { skipped: 'lesson_not_published' };
       return notifyClassEvent(lesson, job.type);
     }
     case LIVE_JOB_TYPES.SYNC_STATUS: {
-      if (!lesson || !liveOf(lesson)?.zoomMeetingId) return { skipped: 'no_meeting' };
-      return syncMeetingFromZoom(lesson);
+      if (!lesson) return { skipped: 'lesson_missing' };
+      await ensureLessonMeetingId(lesson);
+      if (!liveOf(lesson)?.meetingId) return { skipped: 'no_meeting' };
+      const statusResult = await syncMeetingStatus(lesson);
+      if (env.TEAMS_ATTENDANCE_SYNC_ENABLED) {
+        const { syncAttendanceForLesson } = await import('./recording.service.js');
+        await syncAttendanceForLesson(lesson._id).catch((err) => {
+          console.warn('[live-meeting] attendance sync failed', lesson._id, err.message);
+        });
+      }
+      return statusResult;
     }
     case LIVE_JOB_TYPES.SYNC_RECORDING: {
-      if (!lesson || !liveOf(lesson)?.zoomMeetingId) return { skipped: 'no_meeting' };
+      if (!lesson) return { skipped: 'lesson_missing' };
+      await ensureLessonMeetingId(lesson);
+      if (!liveOf(lesson)?.meetingId) return { skipped: 'no_meeting' };
       const { syncRecordingForLesson } = await import('./recording.service.js');
       return syncRecordingForLesson(lesson);
     }
@@ -302,15 +427,76 @@ async function processJob(job) {
   }
 }
 
+const STALE_PROCESSING_MS = 10 * MIN;
+const STALE_RECORDING_MS = 45 * MIN;
+
 /**
- * Claim and process all due jobs. Atomic claim prevents duplicate execution
- * across instances/restarts.
+ * Jobs left in processing after a crash are reclaimed. Past class notices are
+ * cancelled so a late recovery does not send "starting soon" messages.
  */
+export async function recoverStaleLiveMeetingJobs(now = new Date()) {
+  const stale = await LiveMeetingJob.find({
+    status: LIVE_JOB_STATUS.PROCESSING,
+    $or: [
+      { claimedAt: { $lte: new Date(now.getTime() - STALE_PROCESSING_MS) } },
+      { claimedAt: null, updatedAt: { $lte: new Date(now.getTime() - STALE_PROCESSING_MS) } },
+    ],
+  }).limit(50);
+
+  let recovered = 0;
+  for (const job of stale) {
+    const recordingJob = job.type === LIVE_JOB_TYPES.SYNC_RECORDING;
+    const claimedAt = job.claimedAt || job.updatedAt;
+    if (recordingJob && claimedAt && now.getTime() - new Date(claimedAt).getTime() < STALE_RECORDING_MS) {
+      const lessonHasMeeting = await CourseLesson.exists({
+        _id: job.lessonId,
+        deletedAt: null,
+        'content.liveSession.meetingId': { $nin: [null, ''] },
+      });
+      if (lessonHasMeeting) continue;
+    }
+
+    const lesson = await CourseLesson.findOne({ _id: job.lessonId, deletedAt: null })
+      .select('content.liveSession.endsAt content.liveSession.meetingId')
+      .lean();
+    const endsAt = lesson?.content?.liveSession?.endsAt ? new Date(lesson.content.liveSession.endsAt) : null;
+    const ended = Boolean(endsAt && endsAt.getTime() <= now.getTime());
+    const noticeTypes = [
+      LIVE_JOB_TYPES.NOTIFY_READY,
+      LIVE_JOB_TYPES.NOTIFY_REMINDER,
+      LIVE_JOB_TYPES.NOTIFY_STARTED,
+      LIVE_JOB_TYPES.CREATE_MEETING,
+    ];
+
+    if (ended && noticeTypes.includes(job.type)) {
+      job.status = LIVE_JOB_STATUS.CANCELLED;
+      job.lastError = 'class_already_ended';
+      job.processedAt = now;
+    } else if (ended && job.type === LIVE_JOB_TYPES.NOTIFY_COMPLETED && !lesson?.content?.liveSession?.meetingId) {
+      job.status = LIVE_JOB_STATUS.CANCELLED;
+      job.lastError = 'class_ended_without_meeting';
+      job.processedAt = now;
+    } else if (job.attempts >= job.maxAttempts) {
+      job.status = LIVE_JOB_STATUS.FAILED;
+      job.lastError = job.lastError || 'stale_processing';
+      job.processedAt = now;
+    } else {
+      job.status = LIVE_JOB_STATUS.PENDING;
+      job.scheduledFor = now;
+      job.lastError = 'recovered_stale_processing';
+    }
+    await job.save();
+    recovered++;
+  }
+  return { recovered };
+}
+
 export async function processDueJobs({ limit = 25, now = new Date() } = {}) {
   if (processing) return { processed: 0, busy: true };
   processing = true;
   let processed = 0;
   try {
+    await recoverStaleLiveMeetingJobs(now);
     const due = await LiveMeetingJob.find({
       status: LIVE_JOB_STATUS.PENDING,
       scheduledFor: { $lte: now },
@@ -320,7 +506,6 @@ export async function processDueJobs({ limit = 25, now = new Date() } = {}) {
       .lean();
 
     for (const candidate of due) {
-      // Atomic claim — only one worker wins
       const claimed = await LiveMeetingJob.findOneAndUpdate(
         { _id: candidate._id, status: LIVE_JOB_STATUS.PENDING },
         { $set: { status: LIVE_JOB_STATUS.PROCESSING, claimedAt: new Date() }, $inc: { attempts: 1 } },
@@ -330,13 +515,27 @@ export async function processDueJobs({ limit = 25, now = new Date() } = {}) {
 
       try {
         const result = await processJob(claimed);
-        await LiveMeetingJob.updateOne(
-          { _id: claimed._id },
-          { $set: { status: LIVE_JOB_STATUS.COMPLETED, processedAt: new Date(), lastError: null }, $set: { 'payload.result': result } }
-        );
+        const retryLater = result?.skipped === 'not_found' || result?.skipped === 'no_files' || result?.skipped === 'recording_not_ready';
+        if (retryLater && claimed.attempts < claimed.maxAttempts) {
+          await LiveMeetingJob.updateOne(
+            { _id: claimed._id },
+            {
+              $set: {
+                status: LIVE_JOB_STATUS.PENDING,
+                lastError: result.skipped,
+                scheduledFor: new Date(Date.now() + 10 * MIN),
+              },
+            }
+          );
+        } else {
+          await LiveMeetingJob.updateOne(
+            { _id: claimed._id },
+            { $set: { status: LIVE_JOB_STATUS.COMPLETED, processedAt: new Date(), lastError: null, 'payload.result': result } }
+          );
+        }
         processed++;
       } catch (err) {
-        const permanent = err?.zoomStatus && err.zoomStatus < 500 && err.zoomStatus !== 429;
+        const permanent = err?.graphStatus && err.graphStatus < 500 && err.graphStatus !== 429 && err.code !== 'MEETING_CREATING';
         const exhausted = claimed.attempts >= claimed.maxAttempts;
         await LiveMeetingJob.updateOne(
           { _id: claimed._id },
@@ -359,10 +558,88 @@ export async function processDueJobs({ limit = 25, now = new Date() } = {}) {
   }
 }
 
+export async function ensureLessonMeetingId(lesson) {
+  const live = liveOf(lesson);
+  if (!live || live.meetingId || !live.meetingJoinUrl || !live.teamsOrganizerId || !isTeamsConfigured()) {
+    return live?.meetingId || null;
+  }
+  const meetingId = await resolveOnlineMeetingId(live.teamsOrganizerId, live.meetingJoinUrl);
+  if (!meetingId) return null;
+  lesson.content.liveSession.meetingId = meetingId;
+  await lesson.save();
+  return meetingId;
+}
+
+/**
+ * Existing Zoom lessons keep their historical IDs. Upcoming published lessons
+ * without a Teams meeting are queued so the scheduler can create a new Teams meeting.
+ */
+export async function requeueUpcomingTeamsMeetings() {
+  const now = new Date();
+  const lessons = await CourseLesson.find({
+    type: 'live',
+    status: 'published',
+    deletedAt: null,
+    $or: [
+      { 'content.liveSession.startsAt': { $gt: now } },
+      { 'content.liveSession.endsAt': { $gt: now } },
+    ],
+    $and: [
+      {
+        $or: [
+          { 'content.liveSession.meetingId': null },
+          { 'content.liveSession.meetingId': { $exists: false } },
+          { 'content.liveSession.meetingId': '' },
+        ],
+      },
+      {
+        $or: [
+          { 'content.liveSession.teamsEventId': null },
+          { 'content.liveSession.teamsEventId': { $exists: false } },
+          { 'content.liveSession.teamsEventId': '' },
+        ],
+      },
+    ],
+  });
+
+  let queued = 0;
+  for (const lesson of lessons) {
+    await ensureJobsForLesson(lesson);
+    const createAt = minutesBefore(lesson.content.liveSession.startsAt, env.LIVE_MEETING_CREATE_BEFORE_MINUTES);
+    const scheduledFor = createAt.getTime() <= Date.now() ? new Date() : createAt;
+    const updated = await LiveMeetingJob.updateOne(
+      {
+        dedupeKey: `${lesson._id}:${LIVE_JOB_TYPES.CREATE_MEETING}`,
+        status: { $in: [LIVE_JOB_STATUS.COMPLETED, LIVE_JOB_STATUS.FAILED, LIVE_JOB_STATUS.CANCELLED] },
+      },
+      {
+        $set: {
+          status: LIVE_JOB_STATUS.PENDING,
+          attempts: 0,
+          lastError: null,
+          processedAt: null,
+          scheduledFor,
+        },
+      }
+    );
+    if (updated.modifiedCount) queued++;
+  }
+  return { queued, inspected: lessons.length };
+}
+
 export function startLiveMeetingScheduler() {
   if (!env.LIVE_MEETING_SCHEDULER_ENABLED || schedulerTimer) return;
+  recoverStaleLiveMeetingJobs().catch((err) => {
+    console.warn('[live-meeting] stale job recovery failed', err.message);
+  });
+  requeueUpcomingTeamsMeetings().catch((err) => {
+    console.warn('[live-meeting] upcoming Teams requeue failed', err.message);
+  });
   schedulerTimer = setInterval(() => {
     processDueJobs().catch((err) => console.warn('[live-meeting] scheduler tick failed', err.message));
+    import('./teamsWebhook.service.js')
+      .then((mod) => mod.renewTeamsSubscriptionsIfNeeded())
+      .catch((err) => console.warn('[teams-webhook] renewal skipped', err.message));
   }, SCHEDULER_TICK_MS());
   if (schedulerTimer.unref) schedulerTimer.unref();
   console.log('[live-meeting] scheduler started, interval', SCHEDULER_TICK_MS(), 'ms');
@@ -375,40 +652,52 @@ export function stopLiveMeetingScheduler() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Zoom status sync
-// ---------------------------------------------------------------------------
-
-export async function syncMeetingFromZoom(lesson) {
+export async function markMeetingStarted(lesson) {
   const live = liveOf(lesson);
-  if (!live?.zoomMeetingId || !isZoomConfigured()) return { skipped: true };
+  if (!live || meetingStatusOf(live) === LIVE_MEETING_STATUS.LIVE) return { skipped: true };
+  setMeetingStatus(lesson, LIVE_MEETING_STATUS.LIVE);
+  lesson.content.liveSession.meetingStartedAt = lesson.content.liveSession.meetingStartedAt || new Date();
+  await lesson.save();
+  await notifyClassEvent(lesson, LIVE_JOB_TYPES.NOTIFY_STARTED, {
+    eventStamp: new Date(live.startsAt).toISOString(),
+  });
+  return { status: 'live' };
+}
+
+export async function markMeetingEnded(lesson) {
+  const live = liveOf(lesson);
+  if (!live) return { skipped: true };
+  const alreadyEnded = meetingStatusOf(live) === LIVE_MEETING_STATUS.ENDED;
+  if (!alreadyEnded) {
+    setMeetingStatus(lesson, LIVE_MEETING_STATUS.ENDED);
+    lesson.content.liveSession.meetingEndedAt = lesson.content.liveSession.meetingEndedAt || new Date();
+    await lesson.save();
+  }
+  await notifyClassEvent(lesson, LIVE_JOB_TYPES.NOTIFY_COMPLETED, {
+    eventStamp: new Date(live.startsAt).toISOString(),
+  });
+  return { status: 'ended' };
+}
+
+export async function syncMeetingStatus(lesson) {
+  const live = liveOf(lesson);
+  if (!live?.meetingId || !live?.teamsOrganizerId || !isTeamsConfigured()) return { skipped: true };
   try {
-    const meeting = await getMeeting(live.zoomMeetingId);
-    const status = String(meeting.status || '').toLowerCase(); // waiting|started|ended
-    const current = live.zoomMeetingStatus;
-    if (status === 'started' && current !== LIVE_MEETING_STATUS.LIVE) {
-      lesson.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.LIVE;
-      await lesson.save();
-      notifyClassEvent(lesson, LIVE_JOB_TYPES.NOTIFY_STARTED).catch(() => {});
-      return { status: 'live' };
-    }
-    if (status === 'ended' && current !== LIVE_MEETING_STATUS.ENDED) {
-      lesson.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.ENDED;
-      if (live.endsAt) lesson.content.liveSession.endsAt = lesson.content.liveSession.endsAt || new Date();
-      await lesson.save();
-      notifyClassEvent(lesson, LIVE_JOB_TYPES.NOTIFY_COMPLETED).catch(() => {});
-      return { status: 'ended' };
-    }
-    return { status: current };
+    const meeting = await getMeeting(live.teamsOrganizerId, live.meetingId);
+    const now = Date.now();
+    const start = meeting?.startDateTime ? new Date(meeting.startDateTime).getTime() : new Date(live.startsAt).getTime();
+    const end = meeting?.endDateTime ? new Date(meeting.endDateTime).getTime() : (live.endsAt ? new Date(live.endsAt).getTime() : start + 4 * 60 * MIN);
+    if (now >= end) return markMeetingEnded(lesson);
+    if (now >= start && now < end) return markMeetingStarted(lesson);
+    return { status: meetingStatusOf(live) };
   } catch (err) {
-    console.warn('[live-meeting] zoom status sync failed', lesson._id, err.message);
+    console.warn('[live-meeting] teams status sync failed', lesson._id, err.message);
+    const now = Date.now();
+    if (live.endsAt && now >= new Date(live.endsAt).getTime()) return markMeetingEnded(lesson);
+    if (live.startsAt && now >= new Date(live.startsAt).getTime()) return markMeetingStarted(lesson);
     return { error: err.message };
   }
 }
-
-// ---------------------------------------------------------------------------
-// Access + join authorization
-// ---------------------------------------------------------------------------
 
 export function computeJoinState(live, now = new Date()) {
   const startsAt = live.startsAt ? new Date(live.startsAt) : null;
@@ -416,19 +705,19 @@ export function computeJoinState(live, now = new Date()) {
   const windowMin = live.joinWindowMinutes ?? env.LIVE_MEETING_JOIN_WINDOW_MINUTES;
   const joinOpensAt = startsAt ? new Date(startsAt.getTime() - windowMin * MIN) : null;
   const joinClosesAt = endsAt || (startsAt ? new Date(startsAt.getTime() + 4 * 60 * MIN) : null);
+  const status = meetingStatusOf(live);
 
   let state = 'scheduled';
-  if (live.zoomMeetingStatus === LIVE_MEETING_STATUS.CANCELLED) state = 'cancelled';
-  else if (live.zoomMeetingStatus === LIVE_MEETING_STATUS.FAILED) state = 'failed';
-  else if (live.zoomMeetingStatus === LIVE_MEETING_STATUS.LIVE) state = 'live';
-  else if (live.zoomMeetingStatus === LIVE_MEETING_STATUS.ENDED) state = 'ended';
-  else if (live.zoomMeetingStatus === LIVE_MEETING_STATUS.READY || live.zoomMeetingStatus === LIVE_MEETING_STATUS.CREATING) {
+  if (status === LIVE_MEETING_STATUS.CANCELLED) state = 'cancelled';
+  else if (status === LIVE_MEETING_STATUS.FAILED) state = 'failed';
+  else if (status === LIVE_MEETING_STATUS.ENDED) state = 'ended';
+  else if (status === LIVE_MEETING_STATUS.LIVE) {
+    state = joinClosesAt && now > joinClosesAt ? 'ended' : 'live';
+  } else if (status === LIVE_MEETING_STATUS.READY || status === LIVE_MEETING_STATUS.CREATING) {
     if (joinOpensAt && now >= joinOpensAt && now <= joinClosesAt) state = 'joinable';
     else if (joinOpensAt && now < joinOpensAt) state = 'preparing';
     else state = 'ended';
   } else if (startsAt) {
-    // No Zoom meeting yet (or manual meetingUrl) — derive lifecycle from the
-    // scheduled window so 'ended' only happens after the official end time.
     if (now < joinOpensAt) state = 'scheduled';
     else if (now <= joinClosesAt) state = 'joinable';
     else state = 'ended';
@@ -436,32 +725,74 @@ export function computeJoinState(live, now = new Date()) {
   return { state, joinOpensAt, joinClosesAt };
 }
 
-/**
- * Student join authorization. Returns a sanitized payload — joinUrl only when
- * the student is actively enrolled AND inside the join window.
- */
+function canReceiveJoinUrl(state) {
+  return state === 'joinable' || state === 'live';
+}
+
+function staffCanReceiveJoinUrl(state) {
+  return state !== 'ended' && state !== 'cancelled' && state !== 'failed';
+}
+
+export function sanitizeStaffLiveSession(live) {
+  if (!live) return null;
+  const obj = typeof live.toObject === 'function' ? live.toObject() : { ...live };
+  const { zoomPassword, zoomStartUrl, ...safe } = obj;
+  const { state } = computeJoinState(safe);
+  const canShow = staffCanReceiveJoinUrl(state);
+  const joinUrl = safe.meetingJoinUrl || safe.meetingUrl || null;
+  return {
+    ...safe,
+    meetingProvider: safe.meetingProvider || 'teams',
+    meetingStatus: meetingStatusOf(safe),
+    zoomMeetingStatus: meetingStatusOf(safe),
+    meetingJoinUrl: canShow ? joinUrl : null,
+    meetingUrl: canShow ? joinUrl : null,
+    hostMeetingUrl: canShow ? safe.hostMeetingUrl || joinUrl : null,
+  };
+}
+
+export function applyStaffLiveSessionVisibility(lessonObject) {
+  if (!lessonObject || lessonObject.type !== 'live' || !lessonObject.content?.liveSession) {
+    return lessonObject;
+  }
+  return {
+    ...lessonObject,
+    content: {
+      ...lessonObject.content,
+      liveSession: sanitizeStaffLiveSession(lessonObject.content.liveSession),
+    },
+  };
+}
+
 export async function getStudentLiveSession(req, lessonId) {
   const { assertStudentCanAccessLesson } = await import('../../enrollment/services/enrollmentAccess.service.js');
-  const { lesson, course, enrollment, isStaff } = await assertStudentCanAccessLesson(req, lessonId);
+  const { lesson, enrollment, isStaff } = await assertStudentCanAccessLesson(req, lessonId);
   if (lesson.type !== 'live') throw new AppError('Not a live lesson', 400, 'NOT_LIVE_LESSON');
   const live = liveOf(lesson);
   if (!live) throw new AppError('Live session not configured', 404, 'LIVE_SESSION_NOT_FOUND');
 
   const { state, joinOpensAt, joinClosesAt } = computeJoinState(live);
+  const joinUrl = authorizedJoinUrl(live);
+  const learningOk = isStaff || enrollment?.status === 'active' || enrollment?.status === 'completed';
   const canJoin =
-    (isStaff || enrollment?.status === 'active') &&
-    state === 'joinable' &&
-    Boolean(live.zoomJoinUrl);
+    learningOk &&
+    Boolean(joinUrl) &&
+    (isStaff ? staffCanReceiveJoinUrl(state) : canReceiveJoinUrl(state));
 
-  // Recording id for playback (only when available)
   let recordingId = null;
-  if (live.recordingStatus === RECORDING_STATUS.AVAILABLE) {
-    const { LiveRecording } = await import('../../../models/LiveRecording.js');
-    const rec = await LiveRecording.findOne({
-      lessonId: lesson._id,
-      status: 'available',
-    }).select('_id').lean();
-    recordingId = rec?._id?.toString() || null;
+  let recordingStatus = live.recordingStatus || 'not_started';
+  const { LiveRecording } = await import('../../../models/LiveRecording.js');
+  const rec = await LiveRecording.findOne({
+    lessonId: lesson._id,
+    status: 'available',
+    storageKey: { $nin: [null, ''] },
+  })
+    .sort({ availableAt: -1, updatedAt: -1 })
+    .select('_id availableAt')
+    .lean();
+  if (rec) {
+    recordingId = rec._id.toString();
+    recordingStatus = RECORDING_STATUS.AVAILABLE;
   }
 
   return {
@@ -474,28 +805,32 @@ export async function getStudentLiveSession(req, lessonId) {
     timezone: live.timezone || 'Asia/Kolkata',
     durationMinutes: live.durationMinutes ?? null,
     instructions: live.instructions || '',
+    meetingProvider: 'teams',
     state,
     joinOpensAt,
     joinClosesAt,
     canJoin,
-    joinUrl: canJoin ? live.zoomJoinUrl : null,
-    meetingId: canJoin ? live.zoomMeetingId : null,
+    joinUrl: canJoin ? joinUrl : null,
+    meetingId: canJoin ? live.meetingId || null : null,
     recording: {
-      status: live.recordingStatus || 'not_started',
-      availableAt: live.recordingAvailableAt || null,
+      status: recordingStatus,
+      availableAt: live.recordingAvailableAt || rec?.availableAt || null,
       recordingId,
     },
   };
 }
 
-/** Admin/instructor view — includes host start URL (never sent to students). */
+function staffLiveSession(live) {
+  return sanitizeStaffLiveSession(live);
+}
+
 export async function getAdminLiveSession(req, lessonId) {
   const lesson = await CourseLesson.findOne({ _id: lessonId, deletedAt: null });
   if (!lesson) throw new AppError('Lesson not found', 404, 'LESSON_NOT_FOUND');
   const course = await Course.findOne({ _id: lesson.courseId, deletedAt: null });
   if (!course) throw new AppError('Course not found', 404, 'COURSE_NOT_FOUND');
 
-  const isAdmin = ['super_admin', 'admin'].includes(req.role);
+  const isAdmin = ['super_admin', 'admin'].includes(req.role?.slug);
   const isInstructor = (course.instructorIds || []).some((id) => id.toString() === req.user._id.toString());
   if (!isAdmin && !isInstructor) {
     throw new AppError('Not authorized for this live session', 403, 'FORBIDDEN');
@@ -509,76 +844,54 @@ export async function getAdminLiveSession(req, lessonId) {
     courseId: lesson.courseId.toString(),
     courseTitle: course.title,
     title: lesson.title,
-    liveSession: live || null, // full admin object incl. zoomStartUrl
+    liveSession: staffLiveSession(live),
     state,
-    zoomConfigured: isZoomConfigured(),
+    teamsConfigured: isTeamsConfigured(),
   };
 }
 
-/** Admin: start/open the meeting — returns fresh host start URL. */
 export async function startMeeting(req, lessonId) {
   const detail = await getAdminLiveSession(req, lessonId);
+  if (!staffCanReceiveJoinUrl(detail.state)) {
+    throw new AppError('This class has ended. The Teams join link is no longer available.', 409, 'MEETING_ENDED');
+  }
   const lesson = await CourseLesson.findOne({ _id: lessonId, deletedAt: null });
   const live = liveOf(lesson);
-  if (!live?.zoomMeetingId) {
-    throw new AppError('Zoom meeting not created yet', 409, 'MEETING_NOT_READY');
+  const startUrl = live?.hostMeetingUrl || live?.meetingJoinUrl || null;
+  if (!startUrl) {
+    throw new AppError('Teams meeting not created yet', 409, 'MEETING_NOT_READY');
   }
-  // Refresh start URL from Zoom (start_url can rotate)
-  if (isZoomConfigured()) {
-    try {
-      const meeting = await getMeeting(live.zoomMeetingId);
-      if (meeting.start_url) {
-        lesson.content.liveSession.zoomStartUrl = meeting.start_url;
-        lesson.content.liveSession.zoomStartUrlIssuedAt = new Date();
-        await lesson.save();
-      }
-    } catch {
-      // fall back to stored start URL
-    }
-  }
-  const fresh = liveOf(lesson);
   return {
     lessonId,
-    startUrl: fresh.zoomStartUrl || null,
-    joinUrl: fresh.zoomJoinUrl || null,
-    meetingId: fresh.zoomMeetingId,
+    startUrl,
+    joinUrl: live.meetingJoinUrl || startUrl,
+    meetingId: live.meetingId || live.teamsEventId || null,
     state: detail.state,
   };
 }
 
-/** Admin: cancel the Zoom meeting + pending jobs. */
 export async function cancelMeeting(req, lessonId) {
-  const detail = await getAdminLiveSession(req, lessonId);
+  await getAdminLiveSession(req, lessonId);
   const lesson = await CourseLesson.findOne({ _id: lessonId, deletedAt: null });
-  const live = liveOf(lesson);
-  if (live?.zoomMeetingId && isZoomConfigured()) {
-    try {
-      await deleteMeeting(live.zoomMeetingId);
-    } catch (err) {
-      // 404 = already gone — fine
-      if (err?.zoomStatus !== 404) throw err;
-    }
-  }
-  lesson.content.liveSession.zoomMeetingStatus = LIVE_MEETING_STATUS.CANCELLED;
-  await lesson.save();
-  await cancelJobsForLesson(lesson._id);
+  await cancelProviderMeeting(lesson);
   return { lessonId, cancelled: true };
 }
 
-/** Admin: manually trigger meeting creation now (e.g. testing). */
 export async function createMeetingNow(req, lessonId) {
   await getAdminLiveSession(req, lessonId);
   const lesson = await CourseLesson.findOne({ _id: lessonId, deletedAt: null });
   if (!isLiveLesson(lesson)) throw new AppError('Not a live lesson', 400, 'NOT_LIVE_LESSON');
+  if (lesson.status !== 'published') {
+    throw new AppError('Publish the lesson before creating a meeting', 422, 'LESSON_NOT_PUBLISHED');
+  }
   const result = await processCreateMeeting({ lessonId: lesson._id });
   return { lessonId, ...result };
 }
 
-/** Admin: list live meetings for a course (dashboard). */
 export async function listCourseLiveMeetings(req, courseId) {
   const course = await Course.findOne({ _id: courseId, deletedAt: null }).select('title instructorIds').lean();
   if (!course) throw new AppError('Course not found', 404, 'COURSE_NOT_FOUND');
-  const isAdmin = ['super_admin', 'admin'].includes(req.role);
+  const isAdmin = ['super_admin', 'admin'].includes(req.role?.slug);
   const isInstructor = (course.instructorIds || []).some((id) => id.toString() === req.user._id.toString());
   if (!isAdmin && !isInstructor) throw new AppError('Not authorized', 403, 'FORBIDDEN');
 
@@ -601,37 +914,150 @@ export async function listCourseLiveMeetings(req, courseId) {
       timezone: live.timezone || 'Asia/Kolkata',
       durationMinutes: live.durationMinutes ?? null,
       instructorId: live.instructorId ? live.instructorId.toString() : null,
-      zoomMeetingStatus: live.zoomMeetingStatus || 'none',
+      meetingProvider: 'teams',
+      meetingStatus: meetingStatusOf(live),
+      zoomMeetingStatus: meetingStatusOf(live),
       recordingStatus: live.recordingStatus || 'not_started',
       recordingAvailableAt: live.recordingAvailableAt || null,
-      hasMeeting: Boolean(live.zoomMeetingId),
-      joinUrl: live.zoomJoinUrl || null,
-      startUrl: live.zoomStartUrl || null, // admin-only endpoint
+      hasMeeting: Boolean(live.meetingId || live.teamsEventId),
+      meetingId: live.meetingId || null,
+      joinUrl: staffCanReceiveJoinUrl(state) ? live.meetingJoinUrl || null : null,
+      startUrl: staffCanReceiveJoinUrl(state) ? live.hostMeetingUrl || live.meetingJoinUrl || null : null,
       state,
     };
   });
 }
 
-/** Admin: attendance rows for a lesson. */
-export async function listLessonAttendance(req, lessonId) {
-  await getAdminLiveSession(req, lessonId);
+function attendanceEmail(row, usersById) {
+  const stored = String(row.participantEmail || '').trim().toLowerCase();
+  if (stored) return stored;
+  const user = row.studentId ? usersById.get(String(row.studentId)) : null;
+  return user?.email ? String(user.email).trim().toLowerCase() : '';
+}
+
+export async function buildLessonAttendanceReport(lessonId) {
   const { LiveAttendance } = await import('../../../models/LiveAttendance.js');
-  const rows = await LiveAttendance.find({ lessonId, deletedAt: null })
+  const lesson = await CourseLesson.findOne({ _id: lessonId, deletedAt: null }).select('courseId title content.liveSession').lean();
+  if (!lesson) throw new AppError('Lesson not found', 404, 'LESSON_NOT_FOUND');
+
+  const rows = await LiveAttendance.find({ lessonId })
     .sort({ joinTime: 1 })
     .limit(500)
     .lean();
-  return rows.map((r) => ({
-    id: r._id.toString(),
-    studentId: r.studentId ? r.studentId.toString() : null,
-    participantName: r.participantName,
-    participantEmail: r.participantEmail,
-    joinTime: r.joinTime,
-    leaveTime: r.leaveTime,
-    durationSeconds: r.durationSeconds,
-    status: r.status,
-    source: r.source,
-  }));
+
+  const enrollments = await CourseEnrollment.find({
+    courseId: lesson.courseId,
+    deletedAt: null,
+    status: { $in: ['active', 'completed'] },
+  })
+    .select('studentId status')
+    .lean();
+
+  const userIds = [
+    ...new Set([
+      ...rows.map((row) => (row.studentId ? String(row.studentId) : '')).filter(Boolean),
+      ...enrollments.map((row) => String(row.studentId)),
+    ]),
+  ];
+  const users = userIds.length
+    ? await User.find({ _id: { $in: userIds }, deletedAt: null }).select('firstName lastName email').lean()
+    : [];
+  const usersById = new Map(users.map((user) => [String(user._id), user]));
+
+  const attendance = rows.map((row) => {
+    const user = row.studentId ? usersById.get(String(row.studentId)) : null;
+    const email = attendanceEmail(row, usersById);
+    return {
+      id: row._id.toString(),
+      studentId: row.studentId ? row.studentId.toString() : null,
+      participantName: row.participantName || [user?.firstName, user?.lastName].filter(Boolean).join(' ') || '',
+      participantEmail: email,
+      enrolled: Boolean(row.studentId),
+      joinTime: row.joinTime,
+      leaveTime: row.leaveTime,
+      durationSeconds: row.durationSeconds,
+      status: row.status,
+      source: row.source,
+    };
+  });
+
+  const joinedStudentIds = new Set(attendance.map((row) => row.studentId).filter(Boolean));
+  const joinedEmails = new Set(attendance.map((row) => row.participantEmail).filter(Boolean));
+
+  const absent = [];
+  for (const enrollment of enrollments) {
+    const studentId = String(enrollment.studentId);
+    const user = usersById.get(studentId);
+    const email = user?.email ? String(user.email).trim().toLowerCase() : '';
+    if (joinedStudentIds.has(studentId) || (email && joinedEmails.has(email))) continue;
+    absent.push({
+      studentId,
+      name: [user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Student',
+      email,
+      enrollmentStatus: enrollment.status,
+    });
+  }
+
+  const live = lesson.content?.liveSession || {};
+  return {
+    attendance,
+    absent,
+    summary: {
+      joinedCount: attendance.length,
+      enrolledJoinedCount: attendance.filter((row) => row.enrolled).length,
+      absentCount: absent.length,
+      guestCount: attendance.filter((row) => !row.enrolled).length,
+      recordingStatus: live.recordingStatus || 'not_started',
+    },
+  };
 }
 
-/** Alias used by webhook/recording modules. */
+export async function listLessonAttendance(req, lessonId) {
+  await getAdminLiveSession(req, lessonId);
+  return buildLessonAttendanceReport(lessonId);
+}
+
+export async function buildCourseLiveReport(courseId) {
+  const lessons = await CourseLesson.find({
+    courseId,
+    type: 'live',
+    deletedAt: null,
+    status: { $ne: 'archived' },
+  })
+    .sort({ 'content.liveSession.dayNumber': 1, sortOrder: 1 })
+    .select('_id title content.liveSession')
+    .lean();
+
+  const sessions = [];
+  for (const lesson of lessons) {
+    const report = await buildLessonAttendanceReport(lesson._id);
+    const live = lesson.content?.liveSession || {};
+    sessions.push({
+      lessonId: lesson._id.toString(),
+      title: lesson.title,
+      dayNumber: live.dayNumber ?? null,
+      startsAt: live.startsAt || null,
+      endsAt: live.endsAt || null,
+      recordingStatus: report.summary.recordingStatus,
+      joinedCount: report.summary.joinedCount,
+      enrolledJoinedCount: report.summary.enrolledJoinedCount,
+      absentCount: report.summary.absentCount,
+      guestCount: report.summary.guestCount,
+      joined: report.attendance.map((row) => ({
+        name: row.participantName,
+        email: row.participantEmail,
+        enrolled: row.enrolled,
+        durationSeconds: row.durationSeconds,
+      })),
+      absent: report.absent,
+    });
+  }
+
+  return {
+    sessionCount: sessions.length,
+    recordingsAvailable: sessions.filter((session) => session.recordingStatus === 'available').length,
+    sessions,
+  };
+}
+
 export { notifyClassEvent as notifyClassEventForLesson };

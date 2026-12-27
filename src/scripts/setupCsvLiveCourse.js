@@ -363,7 +363,7 @@ async function main() {
   console.log(`Published lessons: ${lessonCount}`);
   console.log(`Thumbnail: ${finalCourse.thumbnail?.secureUrl ?? 'MISSING'}`);
   console.log(`Student: ${STUDENT_EMAIL} — enrollment ${enrollment ? enrollment.status : 'NONE'}`);
-  console.log('Zoom: not configured — meetings will auto-create once ZOOM_* env vars are set.');
+  console.log('Teams: meetings auto-create once TEAMS_* env vars are configured and TEAMS_ENABLED=true.');
 
   await disconnectDatabase();
 }

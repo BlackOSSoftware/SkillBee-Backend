@@ -3,6 +3,11 @@ import { z } from 'zod';
 
 dotenv.config();
 
+// Local testing overrides must win over backend/.env, including MONGODB_URI.
+if (process.env.SKILLBEE_ENV_FILE) {
+  dotenv.config({ path: process.env.SKILLBEE_ENV_FILE, override: true });
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -183,6 +188,12 @@ const envSchema = z.object({
     .transform((v) => v !== 'false' && v !== '0'),
   EMAIL_RETRY_LIMIT: z.coerce.number().int().min(0).max(10).default(3),
   EMAIL_FRONTEND_URL: z.string().optional().default(''),
+  /** Student app origin for learner emails. Falls back to EMAIL_FRONTEND_URL. */
+  EMAIL_STUDENT_FRONTEND_URL: z.string().optional().default(''),
+  /** Instructor console origin for instructor emails. */
+  EMAIL_INSTRUCTOR_FRONTEND_URL: z.string().optional().default(''),
+  /** Admin console origin for admin emails. Falls back to the instructor console URL. */
+  EMAIL_ADMIN_FRONTEND_URL: z.string().optional().default(''),
   SMTP_HOST: z.string().optional().default('smtp.hostinger.com'),
   SMTP_PORT: z.coerce.number().int().positive().default(465),
   SMTP_SECURE: z
@@ -212,22 +223,44 @@ const envSchema = z.object({
     .default('true')
     .transform((v) => v !== 'false' && v !== '0'),
 
-  // Zoom Live Classes (optional — live meeting automation disabled when unset)
-  ZOOM_ENABLED: z
+  // Microsoft Teams live classes. Separate from MICROSOFT_* mail credentials.
+  TEAMS_ENABLED: z
     .string()
     .optional()
     .default('false')
     .transform((v) => v === 'true' || v === '1'),
-  ZOOM_ACCOUNT_ID: z.string().optional().default(''),
-  ZOOM_CLIENT_ID: z.string().optional().default(''),
-  ZOOM_CLIENT_SECRET: z.string().optional().default(''),
-  /** Email of the Zoom user that hosts all live classes (Server-to-Server OAuth) */
-  ZOOM_HOST_EMAIL: z.string().optional().default(''),
-  ZOOM_API_BASE_URL: z.string().optional().default('https://api.zoom.us/v2'),
-  ZOOM_TOKEN_URL: z.string().optional().default('https://zoom.us/oauth/token'),
-  /** Secret token configured on the Zoom webhook endpoint (x-zm-signature verification) */
-  ZOOM_WEBHOOK_SECRET_TOKEN: z.string().optional().default(''),
-  /** Minutes before class start when the Zoom meeting is auto-created */
+  TEAMS_TENANT_ID: z.string().optional().default(''),
+  TEAMS_CLIENT_ID: z.string().optional().default(''),
+  TEAMS_CLIENT_SECRET: z.string().optional().default(''),
+  TEAMS_ORGANIZER_EMAIL: z.string().optional().default(''),
+  TEAMS_ORGANIZER_USER_ID: z.string().optional().default(''),
+  TEAMS_AUTO_RECORDING_ENABLED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v !== 'false' && v !== '0'),
+  TEAMS_WEBHOOK_ENABLED: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
+  TEAMS_WEBHOOK_PUBLIC_URL: z.string().optional().default(''),
+  TEAMS_WEBHOOK_CLIENT_STATE: z.string().optional().default(''),
+  TEAMS_ATTENDANCE_SYNC_ENABLED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v !== 'false' && v !== '0'),
+  TEAMS_RECORDING_SYNC_ENABLED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v !== 'false' && v !== '0'),
+  TEAMS_RECORDING_STORAGE_PROVIDER: z.string().optional().default('local'),
+  TEAMS_RECORDING_MAX_SIZE_MB: z.coerce.number().int().positive().default(2048),
+  TEAMS_API_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
+  TEAMS_API_MAX_RETRIES: z.coerce.number().int().min(1).max(8).default(5),
+  /** Minutes before class start when the Teams meeting is auto-created */
   LIVE_MEETING_CREATE_BEFORE_MINUTES: z.coerce.number().int().min(0).max(240).default(30),
   /** Minutes before class start when the reminder notification is sent */
   LIVE_MEETING_REMINDER_BEFORE_MINUTES: z.coerce.number().int().min(0).max(240).default(10),
@@ -266,6 +299,9 @@ if (!data.PUBLIC_SITE_URL) {
 }
 if (!data.EMAIL_FRONTEND_URL) {
   data.EMAIL_FRONTEND_URL = data.FRONTEND_BASE_URL || data.PUBLIC_SITE_URL;
+}
+if (!data.EMAIL_STUDENT_FRONTEND_URL) {
+  data.EMAIL_STUDENT_FRONTEND_URL = data.EMAIL_FRONTEND_URL;
 }
 if (!data.EMAIL_FROM_NAME) {
   data.EMAIL_FROM_NAME = data.SMTP_FROM_NAME || 'SkillBee';

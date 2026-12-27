@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
 
 /**
- * Zoom cloud recording metadata per live lesson (curriculum day).
- * Zoom download/share URLs expire — playback always re-fetches a fresh
- * authenticated URL via the Zoom API; we never treat stored URLs as permanent.
+ * Live class recording metadata per lesson.
+ * Teams recordings are downloaded into SkillBee storage. Legacy Zoom fields
+ * are retained so historical recording rows are not destroyed.
  */
 export const LIVE_RECORDING_STATUS = Object.freeze({
   PROCESSING: 'processing',
@@ -39,6 +39,17 @@ const liveRecordingSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    provider: { type: String, trim: true, default: 'teams', index: true },
+    meetingId: { type: String, trim: true, default: '', index: true },
+    providerRecordingId: { type: String, trim: true, default: '' },
+    storageProvider: { type: String, trim: true, default: '' },
+    storageKey: { type: String, trim: true, default: '' },
+    mimeType: { type: String, trim: true, default: '' },
+    uploadStatus: {
+      type: String,
+      enum: ['pending', 'uploading', 'stored', 'failed'],
+      default: 'pending',
+    },
     zoomMeetingId: { type: String, trim: true, default: '', index: true },
     zoomMeetingUuid: { type: String, trim: true, default: '' },
     zoomRecordingId: { type: String, trim: true, default: '' },
@@ -65,6 +76,7 @@ const liveRecordingSchema = new mongoose.Schema(
 );
 
 liveRecordingSchema.index({ lessonId: 1, zoomMeetingUuid: 1 }, { unique: true });
+liveRecordingSchema.index({ lessonId: 1, providerRecordingId: 1 });
 
 liveRecordingSchema.methods.toSafeObject = function toSafeObject() {
   return {

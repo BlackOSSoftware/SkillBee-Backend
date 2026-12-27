@@ -160,7 +160,7 @@ const MAX_SCHEDULE_RANGE_DAYS = 400;
 /**
  * Student calendar feed: live sessions across all courses the student is
  * actively enrolled in, within [from, to]. Only sanitized fields are returned —
- * Zoom host URLs/passwords never leave the backend, and joinUrl is only
+ * Host URLs never leave the backend, and joinUrl is only
  * included inside the authorized join window (same rule as getStudentLiveSession).
  */
 export async function listLearningSchedule(req, { from, to } = {}) {
@@ -204,8 +204,16 @@ export async function listLearningSchedule(req, { from, to } = {}) {
     .sort({ 'content.liveSession.startsAt': 1 })
     .lean();
 
-  const { computeJoinState } = await import('../../liveMeetings/services/liveMeeting.service.js');
-  const { LIVE_MEETING_STATUS } = await import('../../../models/CourseLesson.js');
+  const { computeJoinState, authorizedJoinUrl } = await import('../../liveMeetings/services/liveMeeting.service.js');
+  const { LiveRecording } = await import('../../../models/LiveRecording.js');
+  const storedRecordings = await LiveRecording.find({
+    lessonId: { $in: lessons.map((lesson) => lesson._id) },
+    status: 'available',
+    storageKey: { $nin: [null, ''] },
+  })
+    .select('lessonId')
+    .lean();
+  const lessonsWithRecording = new Set(storedRecordings.map((rec) => rec.lessonId.toString()));
 
   const sessions = [];
   for (const lesson of lessons) {
@@ -215,26 +223,12 @@ export async function listLearningSchedule(req, { from, to } = {}) {
     if (!live?.startsAt) continue;
     const liveObj = typeof live.toObject === 'function' ? live.toObject() : live;
 
-    let { state, joinOpensAt, joinClosesAt } = computeJoinState(liveObj, now);
-
-    // Lessons without a Zoom meeting yet (or manual meetingUrl) have no Zoom
-    // status — derive a time-based state so the calendar still shows them.
-    const zoomStatus = liveObj.zoomMeetingStatus || LIVE_MEETING_STATUS.NONE;
-    if (zoomStatus === LIVE_MEETING_STATUS.NONE && liveObj.startsAt) {
-      const startsAt = new Date(liveObj.startsAt);
-      const endsAt = liveObj.endsAt ? new Date(liveObj.endsAt) : null;
-      const windowMin = liveObj.joinWindowMinutes ?? env.LIVE_MEETING_JOIN_WINDOW_MINUTES;
-      const opensAt = new Date(startsAt.getTime() - windowMin * 60 * 1000);
-      const closesAt = endsAt || new Date(startsAt.getTime() + 4 * 60 * 60 * 1000);
-      joinOpensAt = opensAt;
-      joinClosesAt = closesAt;
-      if (now < opensAt) state = 'scheduled';
-      else if (now <= closesAt) state = 'joinable';
-      else state = 'ended';
-    }
-
-    const joinUrl = liveObj.zoomJoinUrl || liveObj.meetingUrl || null;
-    const canJoin = state === 'joinable' && Boolean(joinUrl);
+    const { state, joinOpensAt, joinClosesAt } = computeJoinState(liveObj, now);
+    const joinUrl = authorizedJoinUrl(liveObj);
+    const canJoin = (state === 'joinable' || state === 'live') && Boolean(joinUrl);
+    const recordingStatus = lessonsWithRecording.has(lesson._id.toString())
+      ? 'available'
+      : liveObj.recordingStatus || 'not_started';
 
     sessions.push({
       id: lesson._id.toString(),
@@ -252,7 +246,7 @@ export async function listLearningSchedule(req, { from, to } = {}) {
       joinClosesAt,
       canJoin,
       joinUrl: canJoin ? joinUrl : null,
-      recordingStatus: liveObj.recordingStatus || 'not_started',
+      recordingStatus,
     });
   }
 

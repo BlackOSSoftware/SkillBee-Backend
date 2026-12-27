@@ -1,6 +1,7 @@
 import { COURSE_STATUS } from '../../../config/security.js';
 import { Course } from '../../../models/Course.js';
 import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
+import { User } from '../../../models/User.js';
 import { LiveCourseApplication } from '../../../models/LiveCourseApplication.js';
 import { OrderCounter } from '../../../models/OrderCounter.js';
 import { AppError } from '../../../utils/AppError.js';
@@ -400,6 +401,10 @@ export async function convertApplication(req, id) {
       400,
       'APPLICATION_NOT_APPROVED'
     );
+  }
+  if (!app.student) {
+    const matched = await User.findOne({ email: app.email, deletedAt: null }).select('_id');
+    if (matched) app.student = matched._id;
   }
   if (!app.student) {
     throw new AppError(

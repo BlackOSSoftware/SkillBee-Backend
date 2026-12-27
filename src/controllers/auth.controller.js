@@ -134,11 +134,22 @@ function extractClientIp(req) {
   return resolved;
 }
 
+function detectClientPlatform(req) {
+  const scope = req.headers['x-app-scope'];
+  if (scope === 'admin') return 'admin';
+  if (scope === 'instructor') return 'instructor';
+  if (req.headers['x-client'] === 'skillbee-app') return 'app';
+  const ua = req.headers['user-agent'];
+  if (typeof ua === 'string' && ua.includes('Dart/')) return 'app';
+  return 'web';
+}
+
 export const login = asyncHandler(async (req, res) => {
   const ip = extractClientIp(req);
   const userAgent =
     typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 200) : null;
-  const result = await authService.loginUser({ ...req.body, ip, userAgent });
+  const platform = detectClientPlatform(req);
+  const result = await authService.loginUser({ ...req.body, ip, userAgent, platform });
   setAuthCookies(req, res, result);
 
   res.json({

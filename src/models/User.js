@@ -19,6 +19,8 @@ const loginHistorySchema = new mongoose.Schema(
   {
     ip: { type: String, required: true, trim: true, maxlength: 64 },
     userAgent: { type: String, default: null, trim: true, maxlength: 200 },
+    /** 'app' | 'web' | 'admin' | 'instructor' — which client logged in. */
+    platform: { type: String, default: null, trim: true, maxlength: 20 },
     at: { type: Date, default: Date.now },
   },
   { _id: false }
