@@ -251,12 +251,14 @@ function toLearnerLiveSession(live) {
 courseLessonSchema.methods.toLearnerObject = function toLearnerObject({
   enrolled = false,
   isStaff = false,
+  paymentLocked = false,
 } = {}) {
   const now = new Date();
   const scheduledBlocked =
     this.scheduledAt && this.scheduledAt > now && !isStaff && !enrolled;
   const canSeeContent =
-    isStaff || enrolled || (this.isPreview && this.status === 'published' && !scheduledBlocked);
+    !paymentLocked &&
+    (isStaff || enrolled || (this.isPreview && this.status === 'published' && !scheduledBlocked));
 
   const base = {
     id: this._id.toString(),
@@ -269,6 +271,7 @@ courseLessonSchema.methods.toLearnerObject = function toLearnerObject({
     sortOrder: this.sortOrder,
     status: this.status,
     scheduledAt: this.scheduledAt,
+    paymentLocked,
   };
 
   if (!canSeeContent) {

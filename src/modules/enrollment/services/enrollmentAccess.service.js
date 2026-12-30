@@ -2,6 +2,7 @@ import { COURSE_STATUS, ROLE_SLUGS, USER_STATUS } from '../../../config/security
 import { Course } from '../../../models/Course.js';
 import { CourseEnrollment } from '../../../models/CourseEnrollment.js';
 import { CourseLesson } from '../../../models/CourseLesson.js';
+import { CourseTopic } from '../../../models/CourseTopic.js';
 import { AppError } from '../../../utils/AppError.js';
 
 /** Statuses that may grant learning access (still subject to expiresAt). */
@@ -117,7 +118,80 @@ export async function assertLessonInCourse(lessonId, courseId) {
   return lesson;
 }
 
+/**raction of the course price paid so far (0..1). Returns 1 for full
+ * purchases, admin grants, and legacy enrollments without a plan.
+ */
+export function installmentPaidShare(enrollment) {
+  const plan = enrollment?.paymentPlan;
+  if (!plan || plan.type !== 'installments' || !(plan.totalPaise > 0)) return 1;
+  return Math.min(1, (plan.paidPaise || 0) / plan.totalPaise);
+}
+
 /**
+ * Ordered list of published lesson ids for a course — topics by sortOrder,
+ * lessons by sortOrder inside each topic. Used to map paidShare → unlocked
+ * lesson count (floor: 35% of 10 lessons unlocks 3).
+ */
+export async function getCourseLessonAccessOrder(courseId) {
+  const topics = await CourseTopic.find({
+    courseId,
+    deletedAt: null,
+    status: { $in: ['published', 'active'] },
+  })
+    .sort({ sortOrder: 1 })
+    .select('_id')
+    .lean();
+  const topicRank = new Map(topics.map((t, i) => [t._id.toString(), i]));
+
+  const lessons = await CourseLesson.find({
+    courseId,
+    deletedAt: null,
+    status: 'published',
+  })
+    .select('_id topicId sortOrder')
+    .lean();
+
+  lessons.sort((a, b) => {
+    const ra = topicRank.get(a.topicId?.toString()) ?? 9999;
+    const rb = topicRank.get(b.topicId?.toString()) ?? 9999;
+    if (ra !== rb) return ra - rb;
+    return (a.sortOrder || 0) - (b.sortOrder || 0);
+  });
+
+  return lessons.map((l) => l._id.toString());
+}
+
+/** Number of leading lessons unlocked by the enrollment's paid share. */
+export async function unlockedLessonCount(enrollment, courseId) {
+  const share = installmentPaidShare(enrollment);
+  if (share >= 1) return Infinity;
+  const order = await getCourseLessonAccessOrder(courseId);
+  return Math.floor(order.length * share);
+}
+
+/**
+ * Throws PAYMENT_PENDING when the lesson sits beyond the paid portion of an
+ * installment enrollment. Preview lessons and fully-paid plans always pass.
+ */
+export async function assertLessonPaymentAccess({ enrollment, lesson }) {
+  if (!enrollment || lesson?.isPreview) return;
+  const share = installmentPaidShare(enrollment);
+  if (share >= 1) return;
+  const order = await getCourseLessonAccessOrder(lesson.courseId);
+  const pos = order.indexOf(lesson._id.toString());
+  if (pos === -1) return;
+  const unlocked = Math.floor(order.length * share);
+  if (pos >= unlocked) {
+    throw new AppError(
+      'Payment pending — complete your next installment to unlock this lesson',
+      403,
+      'PAYMENT_PENDING'
+    );
+  }
+}
+
+/**
+ * F
  * Full gate for student learning actions (content, complete, progress).
  */
 export async function assertStudentCanAccessLesson(req, lessonId) {
@@ -148,5 +222,6 @@ export async function assertStudentCanAccessLesson(req, lessonId) {
   }
 
   const enrollment = await assertLearningAccess(req.user._id, course._id, { touchAccess: true });
+  await assertLessonPaymentAccess({ enrollment, lesson });
   return { lesson, course, enrollment, isStaff: false };
 }

@@ -26,17 +26,29 @@ export function resolveCourseType(course) {
   return course?.pricing?.type === 'free' ? 'FREE' : 'PRE_RECORDED';
 }
 
+/**
+ * True when a LIVE_SESSION batch has already started.
+ * Upcoming live courses are directly purchasable; started ones need an application.
+ */
+export function liveSessionStarted(course, now = new Date()) {
+  if (resolveCourseType(course) !== 'LIVE_SESSION') return false;
+  const start = course?.liveSession?.startDate;
+  return Boolean(start) && new Date(start) <= now;
+}
+
 /** Backend-driven CTA mapping per course type. */
 export function courseActionLabel(course) {
   const type = resolveCourseType(course);
-  if (type === 'LIVE_SESSION') return 'Apply Now';
+  if (type === 'LIVE_SESSION') return liveSessionStarted(course) ? 'Apply Now' : 'Buy Now';
   if (type === 'PRE_RECORDED') return 'Buy Now';
   return 'Enroll Now';
 }
 
 export function enrollmentEligibility(course) {
   const type = resolveCourseType(course);
-  if (type === 'LIVE_SESSION') return 'application';
+  if (type === 'LIVE_SESSION') {
+    return liveSessionStarted(course) ? 'application' : 'payment_required';
+  }
   if (type === 'PRE_RECORDED') return 'payment_required';
   return 'self_enroll';
 }
@@ -71,6 +83,10 @@ function publicCourseCard(course, rating = null) {
       regularPrice: course.pricing?.regularPrice,
       salePrice: course.pricing?.salePrice,
       currency: course.pricing?.currency,
+      partialPayment: {
+        enabled: Boolean(course.pricing?.partialPayment?.enabled),
+        installments: course.pricing?.partialPayment?.installments ?? null,
+      },
     },
     categories: (course.categoryIds || [])
       .filter((c) => c?.name)

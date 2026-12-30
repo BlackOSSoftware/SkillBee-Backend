@@ -26,6 +26,32 @@ export const COURSE_COMPLETION_STATUSES = Object.freeze([
   'completed',
 ]);
 
+const installmentSchema = new mongoose.Schema(
+  {
+    index: { type: Number, required: true, min: 1 },
+    amountPaise: { type: Number, required: true, min: 0 },
+    status: { type: String, enum: ['pending', 'paid'], default: 'pending' },
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+    paidAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
+/**
+ * Installment payment plan for partial-payment enrollments.
+ * paidShare = paidPaise / totalPaise drives how much of the course is unlocked.
+ */
+const paymentPlanSchema = new mongoose.Schema(
+  {
+    type: { type: String, enum: ['full', 'installments'], default: 'full' },
+    /** Full plan amount in paise (post coupon + tax). */
+    totalPaise: { type: Number, default: 0, min: 0 },
+    paidPaise: { type: Number, default: 0, min: 0 },
+    installments: { type: [installmentSchema], default: [] },
+  },
+  { _id: false }
+);
+
 const historyEventSchema = new mongoose.Schema(
   {
     action: {
@@ -86,6 +112,7 @@ const courseEnrollmentSchema = new mongoose.Schema(
       default: 'manual',
     },
     progressPercentage: { type: Number, min: 0, max: 100, default: 0 },
+    paymentPlan: { type: paymentPlanSchema, default: () => ({ type: 'full' }) },
     completedLessonsCount: { type: Number, min: 0, default: 0 },
     totalRequiredLessons: { type: Number, min: 0, default: 0 },
     courseCompletionStatus: {
@@ -164,6 +191,24 @@ courseEnrollmentSchema.methods.toSafeObject = function toSafeObject() {
     enrollmentType: this.enrollmentType || this.source,
     source: this.source,
     progressPercentage: this.progressPercentage,
+    paymentPlan: this.paymentPlan
+      ? {
+          type: this.paymentPlan.type || 'full',
+          totalPaise: this.paymentPlan.totalPaise || 0,
+          paidPaise: this.paymentPlan.paidPaise || 0,
+          paidShare:
+            this.paymentPlan.totalPaise > 0
+              ? Math.min(1, (this.paymentPlan.paidPaise || 0) / this.paymentPlan.totalPaise)
+              : 1,
+          installments: (this.paymentPlan.installments || []).map((i) => ({
+            index: i.index,
+            amountPaise: i.amountPaise,
+            status: i.status,
+            orderId: i.orderId?.toString?.() || null,
+            paidAt: i.paidAt || null,
+          })),
+        }
+      : { type: 'full', totalPaise: 0, paidPaise: 0, paidShare: 1, installments: [] },
     completedLessonsCount: this.completedLessonsCount,
     totalRequiredLessons: this.totalRequiredLessons,
     courseCompletionStatus: this.courseCompletionStatus,

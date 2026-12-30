@@ -47,6 +47,13 @@ export const pricingInput = z
       })
       .strict()
       .optional(),
+    partialPayment: z
+      .object({
+        enabled: z.boolean().optional(),
+        installments: z.number().int().min(2).max(12).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -80,6 +87,13 @@ export const pricingInput = z
         code: z.ZodIssueCode.custom,
         message: 'Sale start must be before sale end',
         path: ['saleEndAt'],
+      });
+    }
+    if (data.partialPayment?.enabled && data.type !== 'paid') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Partial payment is only allowed for paid courses',
+        path: ['partialPayment', 'enabled'],
       });
     }
   });

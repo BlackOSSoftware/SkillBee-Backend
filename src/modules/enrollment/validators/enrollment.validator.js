@@ -86,6 +86,12 @@ export const myCoursesQuery = z.object({
     .default('all'),
 });
 
+export const installmentPaymentBody = z
+  .object({
+    mode: z.enum(['next', 'full']).optional().default('next'),
+  })
+  .strict();
+
 export const completeLessonBody = z
   .object({
     watchDurationSeconds: z.number().int().min(0).optional(),

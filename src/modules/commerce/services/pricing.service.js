@@ -31,11 +31,22 @@ export function assertCoursePurchasable(course, now = new Date()) {
     course.courseType ||
     (course.pricing?.type === 'free' ? 'FREE' : 'PRE_RECORDED');
   if (effectiveType === 'LIVE_SESSION') {
-    throw new AppError(
-      'Live session courses require an application — direct purchase is not allowed',
-      400,
-      'LIVE_COURSE_APPLICATION_REQUIRED'
-    );
+    // Only batches that already started require an application — upcoming
+    // live courses can be bought directly like prerecorded ones.
+    const started =
+      typeof course.liveSessionStarted === 'function'
+        ? course.liveSessionStarted(now)
+        : Boolean(
+            course.liveSession?.startDate &&
+              new Date(course.liveSession.startDate) <= now
+          );
+    if (started) {
+      throw new AppError(
+        'This live session has already started — an application is required',
+        400,
+        'LIVE_COURSE_APPLICATION_REQUIRED'
+      );
+    }
   }
   if (course.status !== COURSE_STATUS.PUBLISHED) {
     throw new AppError('Course is not available for purchase', 400, 'COURSE_NOT_PUBLISHED');

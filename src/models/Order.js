@@ -139,6 +139,17 @@ const orderSchema = new mongoose.Schema(
     gatewayPaymentId: { type: String, default: null, index: true },
     couponId: { type: mongoose.Schema.Types.ObjectId, ref: 'Coupon', default: null },
     couponSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    /** 'full' = normal purchase; 'installment' = one part of a partial-payment plan. */
+    paymentKind: { type: String, enum: ['full', 'installment'], default: 'full', index: true },
+    /** Enrollment this installment order belongs to (null for first payment — created on fulfillment). */
+    enrollmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'CourseEnrollment', default: null, index: true },
+    /** 1-based installment index being paid; null when settling the full remaining balance. */
+    installmentIndex: { type: Number, default: null },
+    installmentCount: { type: Number, default: null },
+    /** Full plan amount in paise (post coupon + tax) for installment orders. */
+    planTotalPaise: { type: Number, default: null, min: 0 },
+    /** Full installment schedule in paise — carried from checkout to fulfillment. */
+    installmentSchedule: { type: [Number], default: null },
     fulfillmentStatus: {
       type: String,
       enum: ['pending', 'fulfilled', 'partial', 'failed'],
@@ -229,6 +240,12 @@ orderSchema.methods.toSafeObject = function toSafeObject({ includeAdmin = false 
     gatewayOrderId: this.gatewayOrderId,
     gatewayPaymentId: this.gatewayPaymentId,
     couponSnapshot: this.couponSnapshot,
+    paymentKind: this.paymentKind || 'full',
+    enrollmentId: this.enrollmentId ? this.enrollmentId.toString() : null,
+    installmentIndex: this.installmentIndex ?? null,
+    installmentCount: this.installmentCount ?? null,
+    planTotalPaise: this.planTotalPaise ?? null,
+    installmentSchedule: this.installmentSchedule || null,
     fulfillmentStatus: this.fulfillmentStatus,
     completedAt: this.completedAt,
     cancelledAt: this.cancelledAt,

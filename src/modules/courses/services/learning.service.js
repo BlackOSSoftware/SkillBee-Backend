@@ -24,11 +24,12 @@ async function resolveAccess(req, course) {
   const { learningEnrollmentQuery } = await import(
     '../../enrollment/services/enrollmentAccess.service.js'
   );
-  const enrolled = Boolean(
-    await CourseEnrollment.exists(learningEnrollmentQuery(req.user._id, course._id))
+  const enrollment = await CourseEnrollment.findOne(
+    learningEnrollmentQuery(req.user._id, course._id)
   );
+  const enrolled = Boolean(enrollment);
 
-  return { isStaff, enrolled };
+  return { isStaff, enrolled, enrollment };
 }
 
 function assertLessonAvailable({ lesson, isStaff, enrolled }) {
@@ -52,8 +53,23 @@ export async function getLearningCurriculum(req, courseId) {
     throw new AppError('Course is archived', 404, 'COURSE_ARCHIVED');
   }
 
-  const { isStaff, enrolled } = await resolveAccess(req, course);
+  const { isStaff, enrolled, enrollment } = await resolveAccess(req, course);
   const now = new Date();
+
+  // Installment gate: lessons beyond the paid fraction are flagged so the
+  // client can render a lock + "pay next installment" CTA.
+  let paymentLockedIds = null;
+  if (enrolled && !isStaff && enrollment) {
+    const { installmentPaidShare, getCourseLessonAccessOrder } = await import(
+      '../../enrollment/services/enrollmentAccess.service.js'
+    );
+    const share = installmentPaidShare(enrollment);
+    if (share < 1) {
+      const order = await getCourseLessonAccessOrder(course._id);
+      const unlocked = Math.floor(order.length * share);
+      paymentLockedIds = new Set(order.slice(unlocked));
+    }
+  }
 
   const topics = await CourseTopic.find({
     courseId: course._id,
@@ -100,7 +116,13 @@ export async function getLearningCurriculum(req, courseId) {
       description: topic.description,
       sortOrder: topic.sortOrder,
       locked: false,
-      lessons: lessons.map((lesson) => lesson.toLearnerObject({ enrolled, isStaff })),
+      lessons: lessons.map((lesson) =>
+        lesson.toLearnerObject({
+          enrolled,
+          isStaff,
+          paymentLocked: paymentLockedIds?.has(lesson._id.toString()) ?? false,
+        })
+      ),
     });
   }
 
@@ -124,8 +146,14 @@ export async function getLearningLesson(req, lessonId) {
   const course = await Course.findOne({ _id: lesson.courseId, deletedAt: null });
   if (!course) throw new AppError('Course not found', 404, 'COURSE_NOT_FOUND');
 
-  const { isStaff, enrolled } = await resolveAccess(req, course);
+  const { isStaff, enrolled, enrollment } = await resolveAccess(req, course);
   assertLessonAvailable({ lesson, isStaff, enrolled });
+  if (enrolled && !isStaff && enrollment) {
+    const { assertLessonPaymentAccess } = await import(
+      '../../enrollment/services/enrollmentAccess.service.js'
+    );
+    await assertLessonPaymentAccess({ enrollment, lesson });
+  }
   return lesson.toLearnerObject({ enrolled, isStaff });
 }
 

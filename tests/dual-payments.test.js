@@ -26,13 +26,23 @@ const thumbnail = {
 };
 
 async function register(app, email) {
-  const res = await request(app).post(`${API}/auth/register`).send({
+  // Register API requires email OTP — create the user directly in tests.
+  const { User } = await import('../src/models/User.js');
+  const { Role } = await import('../src/models/Role.js');
+  const role = await Role.findBySlug(ROLE_SLUGS.STUDENT);
+  const user = new User({
     firstName: 'Dual',
     lastName: 'Pay',
     email,
-    password: 'Secret123',
+    roleId: role._id,
+    emailVerified: true,
   });
-  assert.equal(res.status, 201, JSON.stringify(res.body));
+  await user.setPassword('Secret123');
+  await user.save();
+  const res = await request(app)
+    .post(`${API}/auth/login`)
+    .send({ email, password: 'Secret123' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
   return res.body.data;
 }
 

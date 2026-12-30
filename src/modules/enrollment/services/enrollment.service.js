@@ -668,6 +668,33 @@ export async function listMyCourses(req, query) {
         !expired && ['active', 'completed'].includes(row.status)
           ? await findNextIncompleteLesson(row)
           : null;
+
+      // Installment plan summary for partial-payment enrollments.
+      let paymentPlan = null;
+      const pp = row.paymentPlan;
+      if (pp && pp.type === 'installments' && (pp.totalPaise || 0) > 0) {
+        const paid = pp.paidPaise || 0;
+        const total = pp.totalPaise || 0;
+        const nextInst = (pp.installments || []).find((i) => i.status !== 'paid');
+        paymentPlan = {
+          type: 'installments',
+          totalPaise: total,
+          paidPaise: paid,
+          remainingPaise: Math.max(0, total - paid),
+          paidShare: Math.min(1, total > 0 ? paid / total : 1),
+          fullyPaid: paid >= total,
+          nextInstallment: nextInst
+            ? { index: nextInst.index, amountPaise: nextInst.amountPaise }
+            : null,
+          installments: (pp.installments || []).map((i) => ({
+            index: i.index,
+            amountPaise: i.amountPaise,
+            status: i.status,
+            paidAt: i.paidAt || null,
+          })),
+        };
+      }
+
       courses.push({
         enrollmentId: row._id.toString(),
         enrollmentStatus: expired && row.status !== 'expired' ? 'expired' : row.status,
@@ -675,6 +702,7 @@ export async function listMyCourses(req, query) {
         enrolledAt: row.enrolledAt,
         enrollmentExpiresAt: row.expiresAt,
         progressPercentage: row.progressPercentage,
+        paymentPlan,
         completedLessonsCount: row.completedLessonsCount,
         totalRequiredLessons: row.totalRequiredLessons,
         courseCompletionStatus: row.courseCompletionStatus,

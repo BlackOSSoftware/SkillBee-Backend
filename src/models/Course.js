@@ -81,6 +81,13 @@ const pricingSchema = new mongoose.Schema(
       startAt: { type: Date, default: null },
       endAt: { type: Date, default: null },
     },
+    /** Partial payment (installments). When enabled, students may pay the
+     *  course price in N equal parts; each paid part unlocks that fraction
+     *  of the course content. */
+    partialPayment: {
+      enabled: { type: Boolean, default: false },
+      installments: { type: Number, min: 2, max: 12, default: 2 },
+    },
   },
   { _id: false }
 );
@@ -187,6 +194,17 @@ courseSchema.index({ title: 'text', shortDescription: 'text', tags: 'text' });
 courseSchema.methods.effectiveCourseType = function effectiveCourseType() {
   if (this.courseType) return this.courseType;
   return this.pricing?.type === 'free' ? 'FREE' : 'PRE_RECORDED';
+};
+
+/**
+ * True when a LIVE_SESSION batch has already started (startDate <= now).
+ * Live courses that haven't started yet are directly purchasable;
+ * started ones require an application.
+ */
+courseSchema.methods.liveSessionStarted = function liveSessionStarted(now = new Date()) {
+  if (this.effectiveCourseType() !== 'LIVE_SESSION') return false;
+  const start = this.liveSession?.startDate;
+  return Boolean(start) && new Date(start) <= now;
 };
 
 courseSchema.methods.toAdminObject = function toAdminObject(extras = {}) {

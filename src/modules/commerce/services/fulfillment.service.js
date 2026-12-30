@@ -28,6 +28,172 @@ function computeEnrollmentExpiry(course) {
 }
 
 /**
+ * Fulfill an installment order: create the enrollment (first payment) or
+ * update paymentPlan on the existing enrollment (subsequent payments /
+ * full payoff). Access is gated by paidShare — see enrollmentAccess.service.
+ */
+async function fulfillInstallmentOrder(order, item, course, actorId) {
+  const now = new Date();
+  const courseId = item.courseId;
+  const schedule =
+    Array.isArray(order.installmentSchedule) && order.installmentSchedule.length
+      ? order.installmentSchedule
+      : null;
+  const idx = order.installmentIndex ?? null; // 1-based; null = full payoff
+
+  let enrollment = await CourseEnrollment.findOne({
+    courseId,
+    studentId: order.studentId,
+    deletedAt: null,
+  });
+
+  if (!enrollment) {
+    // First installment — create enrollment with the payment plan.
+    const total = order.planTotalPaise ?? order.totalPaise;
+    const inst = (schedule && schedule.length ? schedule : [total]).map((amt, i) => ({
+      index: i + 1,
+      amountPaise: amt,
+      status: 'pending',
+    }));
+    let paid = 0;
+    if (idx) {
+      const target = inst[idx - 1];
+      if (target) {
+        target.status = 'paid';
+        target.paidAt = now;
+        target.orderId = order._id;
+        paid = target.amountPaise;
+      }
+    } else {
+      inst.forEach((t) => {
+        t.status = 'paid';
+        t.paidAt = now;
+        t.orderId = order._id;
+      });
+      paid = total;
+    }
+    enrollment = new CourseEnrollment({
+      courseId,
+      studentId: order.studentId,
+      status: 'active',
+      enrollmentType: 'purchase',
+      source: 'purchase',
+      enrolledAt: now,
+      enrolledBy: actorId,
+      expiresAt: computeEnrollmentExpiry(course),
+      paymentPlan: {
+        type: 'installments',
+        totalPaise: total,
+        paidPaise: paid,
+        installments: inst,
+      },
+    });
+    enrollment.pushHistory({
+      action: 'created',
+      toStatus: 'active',
+      actorId,
+      reason: `Order ${order.orderNumber} — installment ${idx ?? 'full'}`,
+      meta: { orderId: order._id.toString(), orderNumber: order.orderNumber },
+    });
+    await enrollment.save();
+    try {
+      await recalculateEnrollmentProgress(enrollment._id, { actorId });
+    } catch {
+      /* progress optional */
+    }
+    await invalidateEnrollmentCaches({
+      studentId: order.studentId.toString(),
+      courseId: courseId.toString(),
+      enrollmentId: enrollment._id.toString(),
+    });
+    return {
+      courseId: courseId.toString(),
+      enrollmentId: enrollment._id.toString(),
+      created: true,
+    };
+  }
+
+  // Existing enrollment — update the plan.
+  const plan = enrollment.paymentPlan;
+  if (!plan || plan.type !== 'installments') {
+    // No installment plan (e.g. admin-granted full access) — nothing to update.
+    return {
+      courseId: courseId.toString(),
+      enrollmentId: enrollment._id.toString(),
+      created: false,
+      skipped: true,
+      reason: 'no_installment_plan',
+    };
+  }
+
+  if (idx) {
+    const target = (plan.installments || []).find((i) => i.index === idx);
+    if (target && target.status !== 'paid') {
+      target.status = 'paid';
+      target.paidAt = now;
+      target.orderId = order._id;
+    }
+    plan.paidPaise = (plan.installments || [])
+      .filter((i) => i.status === 'paid')
+      .reduce((sum, i) => sum + (i.amountPaise || 0), 0);
+  } else {
+    // Full payoff — settle everything remaining.
+    (plan.installments || []).forEach((t) => {
+      if (t.status !== 'paid') {
+        t.status = 'paid';
+        t.paidAt = now;
+        t.orderId = order._id;
+      }
+    });
+    plan.paidPaise = plan.totalPaise;
+  }
+
+  // A received payment reactivates an expired enrollment with a fresh
+  // access window; revoked/suspended enrollments stay untouched (admin decision).
+  if (enrollment.status === 'expired') {
+    const from = enrollment.status;
+    enrollment.status = 'active';
+    enrollment.expiresAt = computeEnrollmentExpiry(course) || enrollment.expiresAt;
+    enrollment.revokedAt = null;
+    enrollment.revokedBy = null;
+    enrollment.revocationReason = null;
+    enrollment.pushHistory({
+      action: 'reactivated',
+      fromStatus: from,
+      toStatus: 'active',
+      actorId,
+      reason: `Installment payment received — Order ${order.orderNumber}`,
+      meta: { orderId: order._id.toString(), orderNumber: order.orderNumber },
+    });
+  }
+
+  enrollment.pushHistory({
+    action: 'updated',
+    toStatus: enrollment.status,
+    actorId,
+    reason: `Installment ${idx ?? 'full payoff'} paid — Order ${order.orderNumber}`,
+    meta: {
+      orderId: order._id.toString(),
+      orderNumber: order.orderNumber,
+      installmentIndex: idx,
+      paidPaise: plan.paidPaise,
+      totalPaise: plan.totalPaise,
+    },
+  });
+  await enrollment.save();
+  await invalidateEnrollmentCaches({
+    studentId: order.studentId.toString(),
+    courseId: courseId.toString(),
+    enrollmentId: enrollment._id.toString(),
+  });
+  return {
+    courseId: courseId.toString(),
+    enrollmentId: enrollment._id.toString(),
+    created: false,
+  };
+}
+
+/**
  * Idempotent enrollment activation for all order items.
  * Repurchasing an expired/revoked enrollment archives the old record and
  * starts a fresh enrollment (progress + quiz attempts reset).
@@ -38,6 +204,11 @@ export async function activateEnrollmentsForOrder(order, { actorId = null, sourc
     const course = await Course.findById(item.courseId).select('pricing enrollment expiry');
     if (course?.pricing?.automaticEnrollmentEnabled === false) {
       results.push({ courseId: item.courseId.toString(), skipped: true, reason: 'auto_enrollment_disabled' });
+      continue;
+    }
+
+    if (order.paymentKind === 'installment') {
+      results.push(await fulfillInstallmentOrder(order, item, course, actorId));
       continue;
     }
 

@@ -18,6 +18,7 @@ import { getCartCourseIds } from './cart.service.js';
 import { fulfillFreeOrder } from './fulfillment.service.js';
 import { eligibleSubtotalPaise } from './discount.engine.js';
 import { saveBillingProfile } from './billingProfile.service.js';
+import { computeInstallmentSchedule, getInstallmentConfig } from './installment.service.js';
 
 /**
  * Create pending order from courseIds or cart. Prices always from MongoDB.
@@ -125,7 +126,32 @@ export async function checkout(req, input) {
   }
 
   const discountPaise = couponResult.discountPaise;
-  const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise);
+  const planTotalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise);
+
+  // Partial payment: only for single-course checkouts on courses that opted in.
+  // Coupon discount is applied to the total first, then the final amount is
+  // split into equal integer parts (last part takes the remainder).
+  let installmentSchedule = null;
+  let chargeablePaise = planTotalPaise;
+  if (input.paymentOption === 'installments') {
+    if (courseIds.length !== 1) {
+      throw new AppError(
+        'Installments are only available for single-course checkout',
+        400,
+        'INSTALLMENTS_SINGLE_COURSE'
+      );
+    }
+    const cfg = getInstallmentConfig(courses[0]);
+    if (!cfg) {
+      throw new AppError(
+        'Partial payment is not enabled for this course',
+        400,
+        'INSTALLMENTS_NOT_ENABLED'
+      );
+    }
+    installmentSchedule = computeInstallmentSchedule(planTotalPaise, cfg.count);
+    chargeablePaise = installmentSchedule[0];
+  }
 
   const orderNumber = await allocateOrderNumber();
   const billing = {
@@ -157,11 +183,16 @@ export async function checkout(req, input) {
     discountPaise,
     taxPaise,
     taxIncludedPaise,
-    totalPaise,
+    totalPaise: chargeablePaise,
     currency,
     orderStatus: 'pending',
-    paymentStatus: totalPaise === 0 ? 'captured' : 'pending',
-    paymentGateway: totalPaise === 0 ? 'none' : 'none',
+    paymentStatus: chargeablePaise === 0 ? 'captured' : 'pending',
+    paymentGateway: 'none',
+    paymentKind: installmentSchedule ? 'installment' : 'full',
+    installmentIndex: installmentSchedule ? 1 : null,
+    installmentCount: installmentSchedule ? installmentSchedule.length : null,
+    planTotalPaise: installmentSchedule ? planTotalPaise : null,
+    installmentSchedule,
     couponId: couponResult.coupon?._id || null,
     couponSnapshot: couponResult.snapshot,
   });
@@ -171,9 +202,20 @@ export async function checkout(req, input) {
     toPaymentStatus: order.paymentStatus,
     actorId: req.user._id,
     source: 'student',
-    meta: couponResult.coupon
-      ? { couponCode: couponResult.coupon.code, discountPaise }
-      : null,
+    meta: {
+      ...(couponResult.coupon
+        ? { couponCode: couponResult.coupon.code, discountPaise }
+        : {}),
+      ...(installmentSchedule
+        ? {
+            paymentOption: 'installments',
+            installmentIndex: 1,
+            installmentCount: installmentSchedule.length,
+            planTotalPaise,
+            chargeablePaise,
+          }
+        : {}),
+    },
   });
   await order.save();
 
@@ -193,7 +235,7 @@ export async function checkout(req, input) {
   await invalidateCommerceCaches({ studentId: req.user._id.toString() });
 
   // Free / 100% discount → fulfill immediately (no gateway)
-  if (totalPaise === 0) {
+  if (chargeablePaise === 0) {
     await fulfillFreeOrder(order, req.user);
     await consumeCouponUsage(order._id);
     const refreshed = await Order.findById(order._id);

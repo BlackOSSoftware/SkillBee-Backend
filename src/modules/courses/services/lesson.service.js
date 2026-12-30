@@ -595,15 +595,20 @@ export async function getPlaybackAuthorization(req, lessonId) {
     isPlatformAdmin(req.role) ||
     (course.instructorIds || []).some((id) => id.toString() === req.user._id.toString());
 
-  const { learningEnrollmentQuery } = await import(
+  const { learningEnrollmentQuery, assertLessonPaymentAccess } = await import(
     '../../enrollment/services/enrollmentAccess.service.js'
   );
-  const enrolled = await CourseEnrollment.exists(
+  const enrollment = await CourseEnrollment.findOne(
     learningEnrollmentQuery(req.user._id, lesson.courseId)
   );
+  const enrolled = Boolean(enrollment);
 
   if (!isStaff && !enrolled && !lesson.isPreview) {
     throw new AppError('Enrollment required for playback', 403, 'NOT_ENROLLED');
+  }
+
+  if (enrolled && !isStaff) {
+    await assertLessonPaymentAccess({ enrollment, lesson });
   }
 
   if (

@@ -5,6 +5,7 @@ import { validateRequest } from '../../../middleware/validate.js';
 import * as ctrl from '../controllers/studentEnrollment.controller.js';
 import {
   completeLessonBody,
+  installmentPaymentBody,
   lessonIdParams,
   myCoursesQuery,
   selfEnrollBody,
@@ -21,6 +22,11 @@ studentCoursesRouter.post(
   '/enrollments',
   validateRequest({ body: selfEnrollBody }),
   ctrl.enrollFree
+);
+studentCoursesRouter.post(
+  '/enrollments/:id/installment-payment',
+  validateRequest({ params: courseIdParam, body: installmentPaymentBody }),
+  ctrl.installmentPayment
 );
 studentCoursesRouter.get('/dashboard', ctrl.dashboard);
 studentCoursesRouter.get(

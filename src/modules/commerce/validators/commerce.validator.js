@@ -39,6 +39,7 @@ export const checkoutBody = z
     useCart: z.boolean().optional(),
     clearCart: z.boolean().optional(),
     couponCode: z.string().trim().max(40).optional(),
+    paymentOption: z.enum(['full', 'installments']).optional(),
     billing: billing,
   })
   .strict()
